@@ -1,3 +1,5 @@
+use std::{result, sync::Arc};
+
 use anyhow::Ok;
 use async_openai::types::chat::{
     ChatCompletionRequestSystemMessageArgs, ChatCompletionRequestUserMessageArgs,
@@ -5,7 +7,7 @@ use async_openai::types::chat::{
 };
 use backon::{BackoffBuilder, ExponentialBuilder, Retryable};
 
-use crate::gaia::models::{GaiaOutput, HfResponse};
+use crate::{agent::runtime::Agent, gaia::models::{GaiaEvalResult, GaiaOutput, GaiaRow, HfResponse}, tools::ToolBox};
 
 pub const GAIA_PROMPT: &'static str = r#"
     You are a general AI assistant. I will ask you a question.
@@ -75,4 +77,10 @@ async fn solve_problem(model: &str, system: &str, prompt: &str) -> anyhow::Resul
         .ok_or_else(|| anyhow::anyhow!("No content in response"))?;
     let output: GaiaOutput = serde_json::from_str(&content)?;
     Ok(output)
+}
+
+pub async fn solve_problem_with_tools(model: &str, system: &str, prompt: &str, toolbox: Arc<ToolBox>) -> anyhow::Result<GaiaOutput> {
+    let agent = Agent::new(model, Some(system), toolbox).with_max_steps(15);
+    let result = agent.run_structured::<GaiaOutput>(prompt).await?;
+    Ok(result.output)
 }
