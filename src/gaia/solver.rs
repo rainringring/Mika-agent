@@ -6,6 +6,7 @@ use async_openai::types::chat::{
     CreateChatCompletionRequestArgs, FinishReason, ResponseFormat,
 };
 use backon::{BackoffBuilder, ExponentialBuilder, Retryable};
+use uuid::Uuid;
 
 use crate::{agent::runtime::Agent, gaia::models::{GaiaEvalResult, GaiaOutput, GaiaRow, HfResponse}, tools::ToolBox};
 
@@ -81,6 +82,6 @@ async fn solve_problem(model: &str, system: &str, prompt: &str) -> anyhow::Resul
 
 pub async fn solve_problem_with_tools(model: &str, system: &str, prompt: &str, toolbox: Arc<ToolBox>) -> anyhow::Result<GaiaOutput> {
     let agent = Agent::new(model, Some(system), toolbox).with_max_steps(15);
-    let result = agent.run_structured::<GaiaOutput>(prompt).await?;
+    let result = agent.run_structured::<GaiaOutput>(prompt, &Uuid::new_v4().to_string()).await?;
     Ok(result.output)
 }

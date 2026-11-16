@@ -1,3 +1,13 @@
 /target
 .env
+/gaia
+libpdfium.so
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+.DS_Store
+.vscode/settings.json
 /.backup
+/agent-memory.sqlite*
+/workspace/

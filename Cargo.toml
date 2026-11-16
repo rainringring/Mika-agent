@@ -3,30 +3,6 @@ name = "ai-agent"
 version = "0.1.0"
 edition = "2024"
 
-[[example]]
-name = "stream_chat"
-path = "examples/stream_chat.rs"
-
-[[example]]
-name = "tool_call_complete"
-path = "examples/tool_call_complete.rs"
-
-[[example]]
-name = "simple_agent_loop"
-path = "examples/simple_agent_loop.rs"
-
-[[example]]
-name = "search_web"
-path = "examples/search_web.rs"
-
-[[example]]
-name = "file_explorer"
-path = "examples/file_explorer.rs"
-
-[[example]]
-name = "test_context_optimizer"
-path = "examples/test_context_optimizer.rs"
-
 [dependencies]
 anyhow = "1.0.102"
 async-openai = { version = "0.41.0", features = ["chat-completion", "embedding"] }
@@ -39,10 +15,13 @@ csv = "1.4.0"
 dotenvy = "0.15.7"
 futures = "0.3.34"
 reqwest = { version = "0.13.5", features = ["json"] }
-rmcp = { version = "3.6.0", features = ["client", "server", "macros", "transport-child-process", "transport-io"] }
+rmcp = { version = "3.6.0", features = ["client", "server", "macros", "transport-child-process", "transport-io", "schemars"] }
+rusqlite = { version = "0.42.0", features = ["bundled"] }
 schemars = "1.2.3"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
 tiktoken-rs = "0.12.1"
 tokio = { version = "1.52.3", features = ["full"] }
 tracing = "0.1.44"

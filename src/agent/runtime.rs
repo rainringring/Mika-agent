@@ -1,4 +1,4 @@
-use std::{result, sync::Arc};
+use std::{collections::HashMap, result, sync::Arc};
 
 use async_openai::types::chat::{
     ChatCompletionMessageToolCall, ChatCompletionMessageToolCalls,
@@ -12,22 +12,44 @@ use backon::{ExponentialBuilder, Retryable};
 use serde_json::Value;
 
 use crate::{
-    agent::{ContentItem, Event, ExecutionContext, ToolResultStatus, callback::{self, AfterToolCallback, BeforeToolCallback, ToolCallView}, llm_request::{self, BeforeLlmCallback, LlmRequest}}, tools::ToolBox,
+    agent::{
+        ContentItem, Event, ExecutionContext, ToolResultStatus,
+        callback::{self, AfterRunCallback, AfterToolCallback, BeforeToolCallback, ToolCallView},
+        confirmation::{self, PendingToolCall, ToolConfirmation},
+        context,
+        event::ToolCall,
+        llm_request::{self, BeforeLlmCallback, LlmRequest},
+    },
+    session::{
+        self,
+        manager::{InMemorySessionManager, SessionManager},
+    },
+    tools::ToolBox,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentStatus {
+    Complete,
+    PendingConfirmation,
+}
 
 #[derive(Debug)]
 pub struct AgentResult {
-    pub output: String,
+    pub output: Option<String>,
     pub context: ExecutionContext,
+    pub status: AgentStatus,
+    pub pending_tool_calls: Vec<PendingToolCall>,
 }
 
 #[derive(Debug)]
 pub struct StructuredAgentResult<T> {
     pub output: T,
     pub context: ExecutionContext,
+    pub status: AgentStatus,
 }
 
 pub struct Agent {
+    after_run_callbacks: Vec<Arc<dyn AfterRunCallback>>,
     model: String,
     instructions: Option<String>,
     toolbox: Arc<ToolBox>,
@@ -35,6 +57,7 @@ pub struct Agent {
     before_tool_callbacks: Vec<Arc<dyn BeforeToolCallback>>,
     after_tool_callbacks: Vec<Arc<dyn AfterToolCallback>>,
     before_llm_callbacks: Vec<Arc<dyn llm_request::BeforeLlmCallback>>,
+    session_manager: Box<dyn SessionManager>,
 }
 
 impl Agent {
@@ -44,6 +67,7 @@ impl Agent {
         toolbox: Arc<ToolBox>,
     ) -> Self {
         Self {
+            after_run_callbacks: Vec::new(),
             model: model.into(),
             instructions: instructions.map(Into::into),
             toolbox,
@@ -51,8 +75,11 @@ impl Agent {
             before_tool_callbacks: Vec::new(),
             after_tool_callbacks: Vec::new(),
             before_llm_callbacks: Vec::new(),
+            session_manager: Box::new(InMemorySessionManager::new()),
         }
     }
+
+    pub fn with_after_run_callback(mut self, callback: Arc<dyn AfterRunCallback>) -> Self { self.after_run_callbacks.push(callback); self }
 
     pub fn with_max_steps(mut self, max_steps: u32) -> Self {
         self.max_steps = max_steps;
@@ -71,21 +98,40 @@ impl Agent {
 
     pub fn with_before_llm_callback(mut self, callback: Arc<dyn BeforeLlmCallback>) -> Self {
         self.before_llm_callbacks.push(callback);
-        self    
+        self
     }
-        
 
-    pub async fn run(&self, user_input: &str) -> anyhow::Result<AgentResult> {
-        let mut context = ExecutionContext::new();
+    pub fn with_session_manager(mut self, session_manager: impl SessionManager + 'static) -> Self {
+        self.session_manager = Box::new(session_manager);
+        self
+    }
 
-        context.add_event(Event::new(
-            context.execution_id.clone(),
-            "user",
-            vec![ContentItem::Message {
-                role: "user".to_string(),
-                content: user_input.to_string(),
-            }],
-        ));
+    pub async fn run(
+        &self,
+        user_input: Option<&str>,
+        session_id: &str,
+        tool_confirmations: Option<Vec<ToolConfirmation>>,
+    ) -> anyhow::Result<AgentResult> {
+        let session = self.session_manager.get_or_creat(session_id, None).await?;
+        let mut context = ExecutionContext::new(session);
+
+        if let Some(input) = user_input {
+            context.add_event(Event::new(
+                context.execution_id.clone(),
+                "user",
+                vec![ContentItem::Message {
+                    role: "user".to_string(),
+                    content: input.to_string(),
+                }],
+            ));
+        };
+
+        if let Some(confirmations) = tool_confirmations {
+            let value = serde_json::to_value(&confirmations)?;
+            context
+                .state_mut()
+                .insert("tool_confirmations".to_string(), value);
+        }
 
         let client = async_openai::Client::new();
 
@@ -109,7 +155,7 @@ impl Agent {
                 );
             }
 
-            let llm_request = self.prepare_llm_request(&mut context).await;
+            let llm_request = self.prepare_llm_request(&mut context).await?;
             let messages = self.build_messages(&llm_request)?;
 
             // 空 tools 数组有的服务端会拒绝，所以非空才设置
@@ -145,6 +191,18 @@ impl Agent {
             if let Some(tool_calls) = message.tool_calls.filter(|calls| !calls.is_empty()) {
                 self.record_tool_calls(&mut context, &tool_calls);
                 self.execute_tool_calls(&mut context, &tool_calls).await?;
+
+                if let Some(raw_pending) = context.state_mut().get("pending_tool_calls").cloned() {
+                    let pending_tool_calls: Vec<PendingToolCall> =
+                        serde_json::from_value(raw_pending)?;
+                    self.session_manager.save(context.session.clone()).await?;
+                    return Ok(AgentResult {
+                        output: None,
+                        context,
+                        status: AgentStatus::PendingConfirmation,
+                        pending_tool_calls,
+                    });
+                }
             } else {
                 let content = message
                     .content
@@ -159,9 +217,13 @@ impl Agent {
                     }],
                 ));
                 context.final_result = Some(content.clone());
+                self.session_manager.save(context.session.clone()).await?;
+                for cb in &self.after_run_callbacks { cb.call(&context).await; }
                 return Ok(AgentResult {
-                    output: content,
+                    output: Some(content),
                     context,
+                    status: AgentStatus::Complete,
+                    pending_tool_calls: Vec::new(),
                 });
             }
 
@@ -172,11 +234,13 @@ impl Agent {
     pub async fn run_structured<T>(
         &self,
         user_input: &str,
+        session_id: &str,
     ) -> anyhow::Result<StructuredAgentResult<T>>
     where
         T: schemars::JsonSchema + serde::de::DeserializeOwned,
     {
-        let mut context = ExecutionContext::new();
+        let session = self.session_manager.get_or_creat(session_id, None).await?;
+        let mut context = ExecutionContext::new(session);
 
         context.add_event(Event::new(
             context.execution_id.clone(),
@@ -211,7 +275,7 @@ impl Agent {
                 );
             }
 
-            let llm_request  =self.prepare_llm_request(&mut context).await;
+            let llm_request = self.prepare_llm_request(&mut context).await?;
             let messages = self.build_messages(&llm_request)?;
 
             let request = CreateChatCompletionRequestArgs::default()
@@ -273,27 +337,133 @@ impl Agent {
                     }],
                 ));
                 context.final_result = Some(raw_arguments);
+                self.session_manager.save(context.session.clone()).await?;
+                for cb in &self.after_run_callbacks { cb.call(&context).await; }
                 return Ok(StructuredAgentResult {
                     output: parsed,
                     context,
+                    status: AgentStatus::Complete,
                 });
             }
-            self.execute_tool_calls(&mut context, &tool_calls).await;
+            self.execute_tool_calls(&mut context, &tool_calls).await?;
             context.increment_step();
         }
     }
 
-    async fn prepare_llm_request(&self, context: &mut ExecutionContext) -> LlmRequest {
+    async fn prepare_llm_request(
+        &self,
+        context: &mut ExecutionContext,
+    ) -> anyhow::Result<LlmRequest> {
+        if let (Some(raw_pending), Some(raw_confirmations)) = (
+            context.state_mut().remove("pending_tool_calls"),
+            context.state_mut().remove("tool_confirmations"),
+        ) {
+            let confirmation_results = self
+                .process_confirmations(context, raw_pending, raw_confirmations)
+                .await?;
+
+            if !confirmation_results.is_empty() {
+                context.add_event(Event::new(
+                    context.execution_id.clone(),
+                    "tool",
+                    confirmation_results,
+                ));
+            }
+        }
+
         let mut request = LlmRequest {
             instructions: Vec::new(),
-            contents: context.events.iter().flat_map(|ev| ev.content.iter().cloned()).collect()
+            contents: context
+                .events()
+                .iter()
+                .flat_map(|ev| ev.content.iter().cloned())
+                .collect(),
         };
 
         for cb in &self.before_llm_callbacks {
             cb.call(context, &mut request).await;
         }
 
-        request
+        Ok(request)
+    }
+
+    async fn process_confirmations(
+        &self,
+        context: &ExecutionContext,
+        raw_pending: Value,
+        raw_confirmations: Value,
+    ) -> anyhow::Result<Vec<ContentItem>> {
+        let pending_calls: Vec<PendingToolCall> = serde_json::from_value(raw_pending)?;
+        let confirmations: Vec<ToolConfirmation> = serde_json::from_value(raw_confirmations)?;
+
+        let confirmation_map: HashMap<String, ToolConfirmation> = confirmations
+            .into_iter()
+            .map(|c| (c.tool_call_id.clone(), c))
+            .collect();
+
+        let mut results = Vec::with_capacity(pending_calls.len());
+
+        for pending in pending_calls {
+            let tool_call_id = pending.tool_call.tool_call_id;
+            let name = pending.tool_call.name;
+            let confirmation = confirmation_map.get(&tool_call_id);
+
+            let (mut status, mut content) = match confirmation {
+                Some(c) if c.approved => {
+                    let mut arguments = pending
+                        .tool_call
+                        .arguments
+                        .as_object()
+                        .cloned()
+                        .unwrap_or_default();
+                    if let Some(overrides) = &c.modified_arguments {
+                        arguments.extend(overrides.clone());
+                    }
+                    let args_json = Value::Object(arguments).to_string();
+
+                    match self.toolbox.get(&name) {
+                        Some(tool) => match tool.execute(&args_json, context).await {
+                            Ok(result) => (ToolResultStatus::Success, result),
+                            Err(err) => (
+                                ToolResultStatus::Error,
+                                format!("Tool execution error: {err}"),
+                            ),
+                        },
+                        None => (
+                            ToolResultStatus::Error,
+                            format!("Tool execution error: unknown tool {name}"),
+                        ),
+                    }
+                }
+                Some(c) => {
+                    let reason = c
+                        .reason
+                        .clone()
+                        .unwrap_or_else(|| "Tool execution was rejected by user.".to_string());
+                    (ToolResultStatus::Error, reason)
+                }
+                None => (
+                    ToolResultStatus::Error,
+                    "Tool execution was not approved.".to_string(),
+                ),
+            };
+
+            for callback in &self.after_tool_callbacks {
+                if let Some((next_status, next_content)) = callback.call(context, &tool_call_id, &name, status, &content).await {
+                    status = next_status;
+                    content = next_content;
+                }
+            }
+
+            results.push(ContentItem::ToolResult {
+                tool_call_id,
+                name,
+                status,
+                content,
+            });
+        }
+
+        Ok(results)
     }
 
     fn record_tool_calls(
@@ -309,11 +479,11 @@ impl Agent {
                     serde_json::from_str(&function_call.function.arguments).unwrap_or_else(|_| {
                         serde_json::Value::String(function_call.function.arguments.clone())
                     });
-                call_items.push(ContentItem::ToolCall {
+                call_items.push(ContentItem::ToolCall(ToolCall {
                     tool_call_id: function_call.id.clone(),
                     name: function_call.function.name.clone(),
                     arguments,
-                });
+                }));
             }
         }
         context.add_event(Event::new(
@@ -329,6 +499,7 @@ impl Agent {
         tool_calls: &[ChatCompletionMessageToolCalls],
     ) -> anyhow::Result<()> {
         let mut result_items = Vec::new();
+        let mut pending_tool_calls: Vec<PendingToolCall> = Vec::new();
 
         for tool_call in tool_calls {
             // custom tool 目前没有对应的回填逻辑，显式失败比让下一轮请求 400 更好
@@ -341,6 +512,22 @@ impl Agent {
             tracing::info!("Tool call: {function_name} ({arguments})");
 
             let arguments_value: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+
+            if let Some(tool) = self.toolbox.get(function_name) {
+                if tool.requires_confirmation() {
+                    tracing::info!("Tool call requires confirmation: {function_name}");
+                    pending_tool_calls.push(PendingToolCall {
+                        confirmation_message: tool.get_confirmation_message(&arguments_value),
+                        tool_call: ToolCall {
+                            tool_call_id: function_call.id.clone(),
+                            name: function_name.clone(),
+                            arguments: arguments_value.clone(),
+                        },
+                    });
+                    continue;
+                }
+            }
+
             let view = ToolCallView {
                 tool_call_id: &function_call.id,
                 name: function_name,
@@ -378,10 +565,12 @@ impl Agent {
             };
 
             for callback in &self.after_tool_callbacks {
-                if let Some((new_status, new_content)) = callback.call(context, &function_call.id, function_name, status, &content).await {
+                if let Some((new_status, new_content)) = callback
+                    .call(context, &function_call.id, function_name, status, &content)
+                    .await
+                {
                     status = new_status;
                     content = new_content;
-                    break;
                 }
             }
 
@@ -391,6 +580,13 @@ impl Agent {
                 status,
                 content,
             });
+        }
+
+        if !pending_tool_calls.is_empty() {
+            let value = serde_json::to_value(&pending_tool_calls).unwrap_or(Value::Null);
+            context
+                .state_mut()
+                .insert("pending_tool_calls".to_string(), value);
         }
 
         // execution_id 不能从 &mut context 里 move 出来，要 clone
@@ -443,23 +639,21 @@ impl Agent {
                     };
                     messages.push(message);
                 }
-                ContentItem::ToolCall {
+                ContentItem::ToolCall(ToolCall {
                     tool_call_id,
                     name,
                     arguments,
-                } => {
-                    let tool_call = ChatCompletionMessageToolCalls::Function(
-                        ChatCompletionMessageToolCall {
+                }) => {
+                    let tool_call =
+                        ChatCompletionMessageToolCalls::Function(ChatCompletionMessageToolCall {
                             id: tool_call_id.clone(),
                             function: FunctionCall {
                                 name: name.clone(),
                                 arguments: arguments.to_string(),
                             },
-                        },
-                    );
+                        });
 
-                    if let Some(ChatCompletionRequestMessage::Assistant(last)) =
-                        messages.last_mut()
+                    if let Some(ChatCompletionRequestMessage::Assistant(last)) = messages.last_mut()
                     {
                         last.tool_calls
                             .get_or_insert_with(|| Vec::new())
