@@ -45,21 +45,21 @@ async fn main() -> anyhow::Result<()> {
     // complete toolbox used by the terminal application.
     let mut toolbox = build_tool_box().await?;
     toolbox.extend(build_file_explorer_toolbox(VISION_MODEL));
-    let memory = Arc::new(ai_agent::memory::memory_manager::TaskMemoryManager::new(
-        "agent-memory.sqlite",
-        DEEPSEEK_FLASH_4_1,
-        ai_agent::constant::TEXT_EMBEEDDING_3_SMALL_MODEL,
-    )?);
-    toolbox.insert(
-        "recall_memory".into(),
-        Box::new(ai_agent::tools::memory_tool::RecallMemoryTool::new(
-            memory.clone(),
-        )),
-    );
+    let sandbox_prompt = ai_agent::tool::code::register_code_tools(&mut toolbox).await?;
+    // Memory requires both an embeddings endpoint and JSON-schema responses.
+    // Enable it only when the configured provider supports both.
+    let memory = if std::env::var("AGENT_MEMORY").is_ok_and(|v| v == "1") {
+        let memory = Arc::new(ai_agent::memory::memory_manager::TaskMemoryManager::new(
+            "agent-memory.sqlite", DEEPSEEK_FLASH_4_1,
+            std::env::var("EMBEDDING_MODEL").unwrap_or_else(|_| ai_agent::constant::TEXT_EMBEEDDING_3_SMALL_MODEL.into()),
+        )?);
+        toolbox.insert("recall_memory".into(), Box::new(ai_agent::tools::memory_tool::RecallMemoryTool::new(memory.clone())));
+        Some(memory)
+    } else { None };
     let toolbox = Arc::new(toolbox);
 
     let now = Local::now().format("%Y-%m-%d %H:%M:%S");
-    let instructions = format!(
+    let mut instructions = format!(
         r#"你是一位可靠、简洁、会主动使用工具的终端 AI 助手。
 
 当前本地时间：{now}
@@ -73,15 +73,13 @@ async fn main() -> anyhow::Result<()> {
 5. 删除文件是不可逆操作，只有用户明确要求且确认后才执行。
 6. 工具返回后直接给出自然、准确的结论，不要泄露内部推理。"#
     );
+    if !sandbox_prompt.is_empty() {
+        instructions.push_str("\n\n");
+        instructions.push_str(&sandbox_prompt);
+    }
 
-    let agent = Agent::new(DEEPSEEK_FLASH_4_1, Some(instructions), toolbox)
+    let mut agent = Agent::new(DEEPSEEK_FLASH_4_1, Some(instructions), toolbox)
         .with_max_steps(12)
-        .with_before_llm_callback(Arc::new(
-            ai_agent::callback::memory_injection::MemoryInjectionCallback::new(memory.clone()),
-        ))
-        .with_after_run_callback(Arc::new(ai_agent::memory::callback::SaveMemoryCallback(
-            memory,
-        )))
         .with_before_tool_callback(Arc::new(ApprovalCallback::new(["delete_file"])))
         .with_after_tool_callback(Arc::new(SearchCompressorCallback))
         .with_before_llm_callback(Arc::new(ContextOptimizer {
@@ -90,6 +88,12 @@ async fn main() -> anyhow::Result<()> {
             keep_recent: 6,
             ..ContextOptimizer::new(DEEPSEEK_FLASH_4_1)
         }));
+
+    if let Some(memory) = memory {
+        agent = agent.with_before_llm_callback(Arc::new(
+            ai_agent::callback::memory_injection::MemoryInjectionCallback::new(memory.clone()),
+        )).with_after_run_callback(Arc::new(ai_agent::memory::callback::SaveMemoryCallback(memory)));
+    }
 
     let mut session_id = new_session_id();
     let mut session_usage = TokenUsage::default();

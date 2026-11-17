@@ -20,6 +20,7 @@ pub mod tool;
 pub mod web_search;
 pub mod reflection;
 pub mod failing_tools;
+pub mod code;
 
 pub type ToolBox = HashMap<String, Box<dyn Tool>>;
 

@@ -3,7 +3,7 @@ use rmcp::model::{CallToolRequestParams, Tool};
 use rmcp::service::{RoleClient, RunningService};
 use rmcp::{
     ServiceExt,
-    transport::{ConfigureCommandExt, TokioChildProcess},
+    transport::TokioChildProcess,
 };
 use tokio::process::Command;
 
@@ -16,12 +16,20 @@ pub struct McpClient {
 impl McpClient {
     /// 把 expense_mcp_server 当子进程拉起来，并建立连接
     pub async fn connect() -> Result<Self> {
+        let executable = std::env::current_exe()?.with_file_name(if cfg!(windows) {
+            "expense_mcp_server.exe"
+        } else {
+            "expense_mcp_server"
+        });
+        let command = if executable.is_file() {
+            Command::new(executable)
+        } else {
+            let mut command = Command::new("cargo");
+            command.args(["run", "--quiet", "--bin", "expense_mcp_server"]);
+            command
+        };
         let service = ()
-            .serve(TokioChildProcess::new(Command::new("cargo").configure(
-                |cmd| {
-                    cmd.args(["run", "--quiet", "--bin", "expense_mcp_server"]);
-                },
-            ))?)
+            .serve(TokioChildProcess::new(command)?)
             .await?;
 
         Ok(Self { service })
@@ -46,6 +54,10 @@ impl McpClient {
             .filter_map(|block| block.as_text().map(|t| t.text.clone()))
             .collect::<Vec<_>>()
             .join("\n");
+
+        if result.is_error.unwrap_or(false) {
+            anyhow::bail!("MCP tool {name} failed: {text}");
+        }
 
         Ok(text)
     }

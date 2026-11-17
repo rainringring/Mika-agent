@@ -1,11 +1,11 @@
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap},
     sync::Mutex,
 };
 
 use anyhow::Ok;
 
-use crate::session::{self, model::Session};
+use crate::session::{model::Session};
 
 #[async_trait::async_trait]
 pub trait SessionManager: Send + Sync {

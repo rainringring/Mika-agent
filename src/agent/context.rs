@@ -21,7 +21,7 @@ impl TokenUsage {
 }
 
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ExecutionContext {
     pub execution_id: String,
     pub current_step: u32,

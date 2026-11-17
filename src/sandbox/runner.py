@@ -49,7 +49,7 @@ def _run(code, timeout):
             last = ast.fix_missing_locations(ast.Expression(tree.body.pop().value))
         signal.setitimer(signal.ITIMER_REAL, timeout)
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            exec(compile(tree, "<sandbox>", "eval"), _globals)
+            exec(compile(tree, "<sandbox>", "exec"), _globals)
             if last is not None:
                 v = eval(compile(last, "<sandbox>", "eval"), _globals)
                 if v is not None:

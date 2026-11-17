@@ -127,9 +127,9 @@ pub fn write_into_workspace(
     reject_symlinks(root, path.as_path())?;
     let dest = root.join(path.as_path());
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).map_err(|e| std::io::Error::new(e.kind(), format!("create directory {}: {e}", parent.display())))?;
     }
-    std::fs::write(dest, bytes)?;
+    std::fs::write(&dest, bytes).map_err(|e| std::io::Error::new(e.kind(), format!("write {}: {e}", dest.display())))?;
     Ok(())
 }
 
@@ -335,5 +335,31 @@ impl Drop for PodmanSandbox {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+
+    // Requires a running Podman service and the image documented in README.md.
+    #[tokio::test]
+    #[ignore = "requires Podman and the sandbox image"]
+    async fn python_executes_statements_and_preserves_session_state() {
+        let workspace = tempfile::tempdir().unwrap();
+        let sandbox = PodmanSandbox::start(PodmanConfig::new(workspace.path())).await.unwrap();
+        let first = sandbox.run_python("x = 41\nprint('ready')\nx + 1").await.unwrap();
+        assert_eq!(first.stdout, "ready\n");
+        assert_eq!(first.value.as_deref(), Some("42"));
+        assert!(first.error.is_none());
+        let second = sandbox.run_python("x += 1\nx").await.unwrap();
+        assert_eq!(second.value.as_deref(), Some("42"));
+        sandbox.write_file(&WorkspacePath::parse("input.txt").unwrap(), b"root").await.unwrap();
+        sandbox.write_file(&WorkspacePath::parse("nested/input.txt").unwrap(), b"uploaded").await.unwrap();
+        let uploaded = sandbox.run_python("open('/workspace/nested/input.txt').read()").await.unwrap();
+        assert_eq!(uploaded.value.as_deref(), Some("'uploaded'"));
+        let failure = sandbox.run_python("raise ValueError('bad')").await.unwrap();
+        assert_eq!(failure.error.unwrap().name, "ValueError");
+        sandbox.shutdown().await.unwrap();
     }
 }

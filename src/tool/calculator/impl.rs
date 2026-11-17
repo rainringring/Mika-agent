@@ -30,7 +30,7 @@ impl Tool for CalculatorTool {
         let result = calculator(&args.operator, args.first_number, args.second_number);
         match result {
             Ok(value) => Ok(value.to_string()),
-            Err(err) => Ok(format!("Error: {err}")),
+            Err(err) => Err(anyhow::anyhow!(err)),
         }
     }
 }

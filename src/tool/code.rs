@@ -1,0 +1,68 @@
+use std::sync::Arc;
+
+use crate::{
+    sandbox::{
+        CodeExecutor,
+        bridge::{SandboxTool, sandbox_tools_prompt},
+        config::{CodeExecutionSettings, settings_from},
+        podman::{PodmanConfig, PodmanSandbox},
+    },
+    skill::{discover_skills, generate_skills_prompt},
+    tool::{
+        ToolBox,
+        code::{
+            bash::BashTool, execute_python::ExecutePythonTool, upload::UploadFileTool,
+            wikipedia::WikipediaRevisions,
+        },
+        tool::Tool,
+    },
+};
+
+pub mod bash;
+pub mod execute_python;
+pub mod upload;
+pub mod wikipedia;
+
+pub fn sandbox_tool_set() -> Vec<Arc<dyn SandboxTool>> {
+    vec![Arc::new(WikipediaRevisions::new())]
+}
+
+pub async fn register_code_tools(toolbox: &mut ToolBox) -> anyhow::Result<String> {
+    let Some(settings) = settings_from(|k| std::env::var(k).ok()).map_err(anyhow::Error::msg)?
+    else {
+        return Ok(String::new());
+    };
+    let CodeExecutionSettings {
+        workspace,
+        upload_root,
+        skills_dir,
+    } = settings;
+    let tools = sandbox_tool_set();
+    let mut cfg = PodmanConfig::new(workspace);
+    cfg.skills_dir = skills_dir.clone();
+    let sandbox: Arc<dyn CodeExecutor> =
+        Arc::new(PodmanSandbox::start_with_tools(cfg, tools.clone()).await?);
+
+    let python = ExecutePythonTool::new(sandbox.clone());
+    toolbox.insert(python.name().to_owned(), Box::new(python));
+
+    let bash = BashTool::new(sandbox.clone());
+    toolbox.insert(bash.name().to_owned(), Box::new(bash));
+
+    if let Some(root) = upload_root {
+        let upload =
+            UploadFileTool::new(sandbox.clone(), upload::UploadPolicy { allowed_root: root });
+        toolbox.insert(upload.name().to_owned(), Box::new(upload));
+    }
+    let skills = skills_dir
+        .as_deref()
+        .map(discover_skills)
+        .unwrap_or_default();
+    let skills_prompt = generate_skills_prompt(&skills, "/skills");
+    let mut prompt = sandbox_tools_prompt(&tools);
+    if !skills_prompt.is_empty() {
+        prompt.push_str("\n\n");
+        prompt.push_str(&skills_prompt);
+    }
+    Ok(prompt)
+}

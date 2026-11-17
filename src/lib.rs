@@ -12,3 +12,4 @@ pub mod memory;
 pub use agent::callback;
 pub mod planning;
 pub mod sandbox;
+pub mod skill;

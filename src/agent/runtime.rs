@@ -1,12 +1,12 @@
-use std::{collections::HashMap, result, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use async_openai::types::chat::{
     ChatCompletionMessageToolCall, ChatCompletionMessageToolCalls,
     ChatCompletionRequestAssistantMessageArgs, ChatCompletionRequestMessage,
     ChatCompletionRequestSystemMessageArgs, ChatCompletionRequestToolMessageArgs,
     ChatCompletionRequestUserMessageArgs, ChatCompletionTool, ChatCompletionToolChoiceOption,
-    ChatCompletionTools, CreateChatCompletionRequestArgs, FunctionCall, FunctionObject,
-    FunctionObjectArgs, ToolChoiceOptions,
+    ChatCompletionTools, CreateChatCompletionRequestArgs, FunctionCall, FunctionObjectArgs,
+    ToolChoiceOptions,
 };
 use backon::{ExponentialBuilder, Retryable};
 use serde_json::Value;
@@ -14,16 +14,12 @@ use serde_json::Value;
 use crate::{
     agent::{
         ContentItem, Event, ExecutionContext, ToolResultStatus,
-        callback::{self, AfterRunCallback, AfterToolCallback, BeforeToolCallback, ToolCallView},
-        confirmation::{self, PendingToolCall, ToolConfirmation},
-        context,
+        callback::{AfterRunCallback, AfterToolCallback, BeforeToolCallback, ToolCallView},
+        confirmation::{PendingToolCall, ToolConfirmation},
         event::ToolCall,
         llm_request::{self, BeforeLlmCallback, LlmRequest},
     },
-    session::{
-        self,
-        manager::{InMemorySessionManager, SessionManager},
-    },
+    session::manager::{InMemorySessionManager, SessionManager},
     tools::ToolBox,
 };
 
@@ -79,7 +75,10 @@ impl Agent {
         }
     }
 
-    pub fn with_after_run_callback(mut self, callback: Arc<dyn AfterRunCallback>) -> Self { self.after_run_callbacks.push(callback); self }
+    pub fn with_after_run_callback(mut self, callback: Arc<dyn AfterRunCallback>) -> Self {
+        self.after_run_callbacks.push(callback);
+        self
+    }
 
     pub fn with_max_steps(mut self, max_steps: u32) -> Self {
         self.max_steps = max_steps;
@@ -218,7 +217,9 @@ impl Agent {
                 ));
                 context.final_result = Some(content.clone());
                 self.session_manager.save(context.session.clone()).await?;
-                for cb in &self.after_run_callbacks { cb.call(&context).await; }
+                for cb in &self.after_run_callbacks {
+                    cb.call(&context).await;
+                }
                 return Ok(AgentResult {
                     output: Some(content),
                     context,
@@ -338,7 +339,9 @@ impl Agent {
                 ));
                 context.final_result = Some(raw_arguments);
                 self.session_manager.save(context.session.clone()).await?;
-                for cb in &self.after_run_callbacks { cb.call(&context).await; }
+                for cb in &self.after_run_callbacks {
+                    cb.call(&context).await;
+                }
                 return Ok(StructuredAgentResult {
                     output: parsed,
                     context,
@@ -426,7 +429,7 @@ impl Agent {
                             Ok(result) => (ToolResultStatus::Success, result),
                             Err(err) => (
                                 ToolResultStatus::Error,
-                                format!("Tool execution error: {err}"),
+                                format!("Tool execution error: {err:#}"),
                             ),
                         },
                         None => (
@@ -449,7 +452,10 @@ impl Agent {
             };
 
             for callback in &self.after_tool_callbacks {
-                if let Some((next_status, next_content)) = callback.call(context, &tool_call_id, &name, status, &content).await {
+                if let Some((next_status, next_content)) = callback
+                    .call(context, &tool_call_id, &name, status, &content)
+                    .await
+                {
                     status = next_status;
                     content = next_content;
                 }
@@ -551,7 +557,7 @@ impl Agent {
                             (ToolResultStatus::Success, result)
                         }
                         Err(err) => {
-                            let msg = format!("Tool execution error: {err}");
+                            let msg = format!("Tool execution error: {err:#}");
                             tracing::error!("{msg}");
                             (ToolResultStatus::Error, msg)
                         }
