@@ -17,10 +17,20 @@ impl Compaction {
             match item {
                 ContentItem::ToolCall(ToolCall {
                     tool_call_id,
+                    name,
                     arguments,
-                    ..
                 }) => {
-                    call_args.insert(tool_call_id.clone(), arguments.clone());
+                    if matches!(name.as_str(), "read_file" | "web_search") {
+                        call_args.insert(tool_call_id.clone(), arguments.clone());
+                    }
+                    if name == "write_file"
+                        && idx < protection_from
+                        && let Some(content) = arguments.get_mut("content")
+                    {
+                        *content = Value::String(
+                            "[Earlier file contents omitted. Use read_file if needed.]".into(),
+                        );
+                    }
                 }
                 ContentItem::ToolResult {
                     tool_call_id,

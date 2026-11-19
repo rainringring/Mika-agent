@@ -127,9 +127,15 @@ pub fn write_into_workspace(
     reject_symlinks(root, path.as_path())?;
     let dest = root.join(path.as_path());
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| std::io::Error::new(e.kind(), format!("create directory {}: {e}", parent.display())))?;
+        std::fs::create_dir_all(parent).map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                format!("create directory {}: {e}", parent.display()),
+            )
+        })?;
     }
-    std::fs::write(&dest, bytes).map_err(|e| std::io::Error::new(e.kind(), format!("write {}: {e}", dest.display())))?;
+    std::fs::write(&dest, bytes)
+        .map_err(|e| std::io::Error::new(e.kind(), format!("write {}: {e}", dest.display())))?;
     Ok(())
 }
 
@@ -169,8 +175,16 @@ pub struct PodmanSandbox {
     runner: Mutex<Runner>,
 }
 
+fn podman_command(binary: &str) -> Command {
+    let mut command = Command::new(binary);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    command.kill_on_drop(true);
+    command
+}
+
 async fn remove_container(binary: &str, name: &str) {
-    let _ = Command::new(binary)
+    let _ = podman_command(binary)
         .args(["rm", "-f", "-t", "0", name])
         .output()
         .await;
@@ -187,18 +201,21 @@ impl PodmanSandbox {
     ) -> Result<Self, SandboxError> {
         let name = format!("agent-sandbox-{}", uuid::Uuid::new_v4().simple());
         std::fs::create_dir_all(&cfg.workspace)?;
-        let runtime_dir = tempfile::tempdir()?;
+        let runtime_dir = match cfg.workspace.parent().filter(|parent| parent.is_dir()) {
+            Some(parent) => tempfile::tempdir_in(parent)?,
+            None => tempfile::tempdir()?,
+        };
         std::fs::write(runtime_dir.path().join("runner.py"), RUNNER_PY)?;
 
         let args = build_run_args(&cfg, &name, runtime_dir.path());
-        let out = Command::new(&cfg.binary).args(&args).output().await?;
+        let out = podman_command(&cfg.binary).args(&args).output().await?;
         if !out.status.success() {
             return Err(SandboxError::Podman(
                 String::from_utf8_lossy(&out.stderr).into_owned(),
             ));
         }
 
-        let spawned = Command::new(&cfg.binary)
+        let spawned = podman_command(&cfg.binary)
             .args([
                 "exec",
                 "-i",
@@ -297,7 +314,7 @@ impl CodeExecutor for PodmanSandbox {
 
     async fn run_bash(&self, command: &str) -> Result<CommandResult, SandboxError> {
         let secs = self.cfg.exec_timeout.as_secs().to_string();
-        let out = Command::new(&self.cfg.binary)
+        let out = podman_command(&self.cfg.binary)
             .args([
                 "exec",
                 self.name.as_str(),
@@ -330,7 +347,13 @@ impl CodeExecutor for PodmanSandbox {
 
 impl Drop for PodmanSandbox {
     fn drop(&mut self) {
-        let _ = std::process::Command::new(&self.cfg.binary)
+        let mut command = std::process::Command::new(&self.cfg.binary);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        let _ = command
             .args(["rm", "-f", "-t", "0", self.name.as_str()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -347,16 +370,33 @@ mod integration_tests {
     #[ignore = "requires Podman and the sandbox image"]
     async fn python_executes_statements_and_preserves_session_state() {
         let workspace = tempfile::tempdir().unwrap();
-        let sandbox = PodmanSandbox::start(PodmanConfig::new(workspace.path())).await.unwrap();
-        let first = sandbox.run_python("x = 41\nprint('ready')\nx + 1").await.unwrap();
+        let sandbox = PodmanSandbox::start(PodmanConfig::new(workspace.path()))
+            .await
+            .unwrap();
+        let first = sandbox
+            .run_python("x = 41\nprint('ready')\nx + 1")
+            .await
+            .unwrap();
         assert_eq!(first.stdout, "ready\n");
         assert_eq!(first.value.as_deref(), Some("42"));
         assert!(first.error.is_none());
         let second = sandbox.run_python("x += 1\nx").await.unwrap();
         assert_eq!(second.value.as_deref(), Some("42"));
-        sandbox.write_file(&WorkspacePath::parse("input.txt").unwrap(), b"root").await.unwrap();
-        sandbox.write_file(&WorkspacePath::parse("nested/input.txt").unwrap(), b"uploaded").await.unwrap();
-        let uploaded = sandbox.run_python("open('/workspace/nested/input.txt').read()").await.unwrap();
+        sandbox
+            .write_file(&WorkspacePath::parse("input.txt").unwrap(), b"root")
+            .await
+            .unwrap();
+        sandbox
+            .write_file(
+                &WorkspacePath::parse("nested/input.txt").unwrap(),
+                b"uploaded",
+            )
+            .await
+            .unwrap();
+        let uploaded = sandbox
+            .run_python("open('/workspace/nested/input.txt').read()")
+            .await
+            .unwrap();
         assert_eq!(uploaded.value.as_deref(), Some("'uploaded'"));
         let failure = sandbox.run_python("raise ValueError('bad')").await.unwrap();
         assert_eq!(failure.error.unwrap().name, "ValueError");

@@ -1,7 +1,9 @@
-use async_openai::types::chat::{ChatCompletionTool, ChatCompletionTools};
 use schemars::schema_for;
 
-use crate::tools::{tool::Tool, web_search::{execute::{WebSearchArgs, search_web}}};
+use crate::tools::{
+    tool::Tool,
+    web_search::execute::{WebSearchArgs, search_web},
+};
 
 use crate::agent::ExecutionContext;
 
@@ -18,14 +20,16 @@ impl Tool for WebSearchTool {
     }
 
     fn parameters(&self) -> serde_json::Value {
-        serde_json::to_value(schema_for!(WebSearchArgs)).expect("Failed to serialize WebSearchArgs schema")
+        serde_json::to_value(schema_for!(WebSearchArgs))
+            .expect("Failed to serialize WebSearchArgs schema")
     }
 
-    async fn execute(&self, args_json: &str, _context: &ExecutionContext) -> anyhow::Result<String> {
-        let args: WebSearchArgs = serde_json::from_str(args_json)?; 
-        match search_web(args).await {
-            Ok(output) => Ok(serde_json::to_string(&output)?),
-            Err(err) => Ok(format!("Error: {err}")),
-        }
+    async fn execute(
+        &self,
+        args_json: &str,
+        _context: &ExecutionContext,
+    ) -> anyhow::Result<String> {
+        let args: WebSearchArgs = serde_json::from_str(args_json)?;
+        Ok(serde_json::to_string(&search_web(args).await?)?)
     }
 }

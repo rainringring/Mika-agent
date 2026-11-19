@@ -13,6 +13,6 @@
 - `src/memory/`：任务记忆模型、提示词、管理、存储与保存回调。
 - `src/tool/`：工具实现；原 `tools` 模块路径作为兼容别名保留。
 - `src/search/`：分块、嵌入和向量检索；原 `knowledge_base` 路径作为兼容别名保留。
-- `src/llm/`、`src/session/`、`src/gaia/`：模型请求、会话及评测。
+- `src/llm/`、`src/session/`：模型请求和会话。
 
 本地原有费用、文件等功能继续保留；上游独有模块尚未引入。结构调整前的完整代码留档在 `E:\rust-agent\archives\pre-structure-20261115`。

@@ -1,12 +1,8 @@
-use anyhow::Ok;
-
-use crate::knowledge_base::chunk;
-
 pub fn fixed_length_chunking(text: &str, chunk_size: usize, overlap: usize) -> Vec<String> {
     if chunk_size == 0 {
-        return  Vec::new();
+        return Vec::new();
     }
-    
+
     assert!(chunk_size > overlap);
 
     let chars: Vec<char> = text.chars().collect();

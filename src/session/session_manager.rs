@@ -1,11 +1,8 @@
-use std::{
-    collections::{HashMap},
-    sync::Mutex,
-};
+use std::{collections::HashMap, sync::Mutex};
 
 use anyhow::Ok;
 
-use crate::session::{model::Session};
+use crate::session::model::Session;
 
 #[async_trait::async_trait]
 pub trait SessionManager: Send + Sync {
@@ -19,15 +16,14 @@ pub trait SessionManager: Send + Sync {
     ) -> anyhow::Result<Session>;
 }
 
+#[derive(Default)]
 pub struct InMemorySessionManager {
     pub sessions: Mutex<HashMap<String, Session>>,
 }
 
 impl InMemorySessionManager {
     pub fn new() -> Self {
-        InMemorySessionManager {
-            sessions: Mutex::new(HashMap::new()),
-        }
+        Self::default()
     }
 }
 

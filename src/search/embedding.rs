@@ -1,6 +1,5 @@
 use anyhow::Ok;
 use async_openai::types::embeddings::{CreateEmbeddingRequestArgs, EmbeddingInput};
-use rmcp::handler::client;
 
 pub async fn embed_texts(texts: &[String], model: &str) -> anyhow::Result<Vec<Vec<f32>>> {
     if texts.is_empty() {
@@ -30,4 +29,19 @@ pub async fn embed_text(text: &str, model: &str) -> anyhow::Result<Vec<f32>> {
     vectors
         .pop()
         .ok_or_else(|| anyhow::anyhow!("embedding API returned no vectors"))
+}
+
+/// Deterministic lexical ranking without a model endpoint.
+pub(crate) fn local_embedding(text: &str) -> Vec<f32> {
+    let chars: Vec<char> = text
+        .to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let mut vector = vec![0.0; 2048];
+    for pair in chars.windows(2) {
+        let index = ((pair[0] as usize).wrapping_mul(16777619) ^ pair[1] as usize) % vector.len();
+        vector[index] += 1.0;
+    }
+    vector
 }

@@ -1,4 +1,5 @@
 use core::str;
+use std::time::Duration;
 
 use anyhow::{Context, Ok};
 use schemars::JsonSchema;
@@ -52,7 +53,7 @@ struct TavilyResponse {
     answer: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct WebSearchOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
@@ -73,7 +74,9 @@ pub async fn search_web(args: WebSearchArgs) -> anyhow::Result<WebSearchOutput> 
         include_answer: true,
     };
 
-    let resp = reqwest::Client::new()
+    let resp = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()?
         .post("https://api.tavily.com/search")
         .json(&body)
         .send()

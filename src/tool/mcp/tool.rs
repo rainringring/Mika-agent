@@ -31,12 +31,15 @@ impl McpTool {
             client,
             requires_confirmation: name == "delete_expense",
             name,
-            description: tool
-                .description
-                .map(|d| d.to_string())
-                .unwrap_or_default(),
+            description: tool.description.map(|d| d.to_string()).unwrap_or_default(),
             parameters,
         }
+    }
+
+    pub(crate) fn with_write_confirmation(mut self, enabled: bool) -> Self {
+        self.requires_confirmation |=
+            enabled && matches!(self.name.as_str(), "add_expense" | "update_expense");
+        self
     }
 }
 
@@ -59,10 +62,14 @@ impl Tool for McpTool {
     }
 
     fn confirmation_message_template(&self) -> &str {
-        "即将调用费用工具'{name}', 参数为 {arguments}. 这是不可逆操作,是否继续?"
+        "费用工具 {name} 将修改记录。参数为 {arguments}。是否允许？"
     }
 
-    async fn execute(&self, args_json: &str, _context: &ExecutionContext) -> anyhow::Result<String> {
+    async fn execute(
+        &self,
+        args_json: &str,
+        _context: &ExecutionContext,
+    ) -> anyhow::Result<String> {
         // 大模型给的参数是 JSON 字符串，先解析成 Value，
         // 再转发给 McpClient::call_tool —— 之后的事情
         // （发给 MCP Server，Server 再转发给 expense-tracker-api）

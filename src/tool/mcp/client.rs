@@ -1,10 +1,7 @@
 use anyhow::Result;
 use rmcp::model::{CallToolRequestParams, Tool};
 use rmcp::service::{RoleClient, RunningService};
-use rmcp::{
-    ServiceExt,
-    transport::TokioChildProcess,
-};
+use rmcp::{ServiceExt, transport::TokioChildProcess};
 use tokio::process::Command;
 
 /// 对一个 MCP Server 连接的封装。内部启动了一个子进程
@@ -16,22 +13,41 @@ pub struct McpClient {
 impl McpClient {
     /// 把 expense_mcp_server 当子进程拉起来，并建立连接
     pub async fn connect() -> Result<Self> {
+        Self::connect_named("expense_mcp_server").await
+    }
+
+    pub async fn connect_named(name: &str) -> Result<Self> {
+        if !super::server::NAMES.contains(&name) {
+            anyhow::bail!("unknown MCP server: {name}");
+        }
         let executable = std::env::current_exe()?.with_file_name(if cfg!(windows) {
-            "expense_mcp_server.exe"
+            format!("{name}.exe")
         } else {
-            "expense_mcp_server"
+            name.to_owned()
         });
         let command = if executable.is_file() {
             Command::new(executable)
         } else {
             let mut command = Command::new("cargo");
-            command.args(["run", "--quiet", "--bin", "expense_mcp_server"]);
+            command.args(["run", "--quiet", "--bin", name]);
             command
         };
-        let service = ()
-            .serve(TokioChildProcess::new(command)?)
-            .await?;
+        Self::connect_process(command).await
+    }
 
+    pub(crate) async fn connect_embedded(name: &str) -> Result<Self> {
+        if !super::server::NAMES.contains(&name) {
+            anyhow::bail!("unknown MCP server: {name}");
+        }
+        let mut command = Command::new(std::env::current_exe()?);
+        command.args(["--mcp-server", name]);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        Self::connect_process(command).await
+    }
+
+    async fn connect_process(command: Command) -> Result<Self> {
+        let service = ().serve(TokioChildProcess::new(command)?).await?;
         Ok(Self { service })
     }
 

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use crate::{
     sandbox::{
@@ -32,6 +32,25 @@ pub async fn register_code_tools(toolbox: &mut ToolBox) -> anyhow::Result<String
     else {
         return Ok(String::new());
     };
+    let skills = settings
+        .skills_dir
+        .as_deref()
+        .map(discover_skills)
+        .unwrap_or_default();
+    let skills_prompt = generate_skills_prompt(&skills, "/skills");
+    let mut prompt = register_configured_code_tools(toolbox, settings, None).await?;
+    if !skills_prompt.is_empty() {
+        prompt.push_str("\n\n");
+        prompt.push_str(&skills_prompt);
+    }
+    Ok(prompt)
+}
+
+pub(crate) async fn register_configured_code_tools(
+    toolbox: &mut ToolBox,
+    settings: CodeExecutionSettings,
+    lifetime: Option<Duration>,
+) -> anyhow::Result<String> {
     let CodeExecutionSettings {
         workspace,
         upload_root,
@@ -39,7 +58,10 @@ pub async fn register_code_tools(toolbox: &mut ToolBox) -> anyhow::Result<String
     } = settings;
     let tools = sandbox_tool_set();
     let mut cfg = PodmanConfig::new(workspace);
-    cfg.skills_dir = skills_dir.clone();
+    cfg.skills_dir = skills_dir;
+    if let Some(lifetime) = lifetime {
+        cfg.lifetime = lifetime;
+    }
     let sandbox: Arc<dyn CodeExecutor> =
         Arc::new(PodmanSandbox::start_with_tools(cfg, tools.clone()).await?);
 
@@ -54,15 +76,5 @@ pub async fn register_code_tools(toolbox: &mut ToolBox) -> anyhow::Result<String
             UploadFileTool::new(sandbox.clone(), upload::UploadPolicy { allowed_root: root });
         toolbox.insert(upload.name().to_owned(), Box::new(upload));
     }
-    let skills = skills_dir
-        .as_deref()
-        .map(discover_skills)
-        .unwrap_or_default();
-    let skills_prompt = generate_skills_prompt(&skills, "/skills");
-    let mut prompt = sandbox_tools_prompt(&tools);
-    if !skills_prompt.is_empty() {
-        prompt.push_str("\n\n");
-        prompt.push_str(&skills_prompt);
-    }
-    Ok(prompt)
+    Ok(sandbox_tools_prompt(&tools))
 }

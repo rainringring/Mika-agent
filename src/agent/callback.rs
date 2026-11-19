@@ -1,5 +1,3 @@
-#[path = "callback/before_tool_callback/approval.rs"]
-pub mod approval;
 #[path = "callback/before_llm_callback/context_optimizer.rs"]
 pub mod context_optimizer;
 #[path = "callback/after_tool_callback/search_compressor.rs"]
@@ -43,12 +41,12 @@ pub mod memory_injection;
 
 // Stage-oriented paths matching the upstream layout; the flat paths remain available.
 pub mod before_llm_callback {
-    pub use crate::agent::llm_request::BeforeLlmCallback;
     pub use super::{context_optimizer, memory_injection};
+    pub use crate::agent::llm_request::BeforeLlmCallback;
 }
 pub mod before_tool_callback {
-    pub use super::{approval, BeforeToolCallback, ToolCallView};
+    pub use super::{BeforeToolCallback, ToolCallView};
 }
 pub mod after_tool_callback {
-    pub use super::{search_compressor, AfterToolCallback};
+    pub use super::{AfterToolCallback, search_compressor};
 }

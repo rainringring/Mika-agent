@@ -7,6 +7,7 @@ Analyze the following execution history:
 </execution_history>
 
 Fill in each field precisely:
+- Write the record in the language of the user's request. Keep literal identifiers, names, and requested facts exactly as given.
 - task_summary: a short, neutral description of what the user asked — the problem itself, not the outcome.
 - approach: only the method/formula/tool the agent actually used to attempt the problem. Do not describe your own analysis process, and do not mention whether it succeeded or failed here.
 - final_answer: the answer the agent actually gave (or the corrected answer, if the user provided one).

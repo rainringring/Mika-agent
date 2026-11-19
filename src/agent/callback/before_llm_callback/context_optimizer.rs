@@ -2,11 +2,13 @@ use std::collections::HashSet;
 
 use crate::{
     agent::{
-        ContentItem, ExecutionContext, context,
+        ContentItem, ExecutionContext,
         event::ToolCall,
         llm_request::{BeforeLlmCallback, LlmRequest},
     },
-    callback::context_optimizer::{compaction::Compaction, summarization::Summarization},
+    callback::context_optimizer::{
+        compaction::Compaction, sliding_window::SlidingWindow, summarization::Summarization,
+    },
 };
 
 #[path = "context_optimizer/compaction.rs"]
@@ -70,16 +72,22 @@ impl BeforeLlmCallback for ContextOptimizer {
                 Ok(()) => {
                     let after = count_tokens(&self.model, request);
                     tracing::info!("ContextOptimizer: summarization brought it to {after} tokens");
+                    if after < self.token_threshold {
+                        return;
+                    }
                 }
                 Err(err) => tracing::warn!("Summarization skipped: {err}"),
             }
+            SlidingWindow {
+                window_size: self.keep_recent,
+            }
+            .trim(request);
         }
     }
 }
 
 pub fn count_tokens(_model: &str, request: &LlmRequest) -> usize {
-    let bpe = tiktoken_rs::cl100k_base()
-        .expect("tiktoken should always resolve to the cl100k_base encoding");
+    let bpe = tiktoken_rs::cl100k_base_singleton();
 
     let mut total = 0usize;
 
@@ -136,4 +144,51 @@ fn find_safe_start(contents: &[ContentItem], mut start: usize) -> usize {
     }
 
     start
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        agent::{Event, ToolResultStatus},
+        session::model::Session,
+    };
+
+    #[tokio::test]
+    async fn optimizer_compacts_only_the_model_request() {
+        let mut context = ExecutionContext::new(Session::new("compact".into(), None));
+        let source = "<html>生成的内容</html>".repeat(300);
+        context.add_event(Event::new(
+            "turn",
+            "coder",
+            vec![
+                ContentItem::ToolCall(ToolCall {
+                    tool_call_id: "write".into(),
+                    name: "write_file".into(),
+                    arguments: serde_json::json!({"file_path":"index.html","content":source}),
+                }),
+                ContentItem::ToolResult {
+                    tool_call_id: "write".into(),
+                    name: "write_file".into(),
+                    status: ToolResultStatus::Success,
+                    content: "已写入".into(),
+                },
+            ],
+        ));
+        let mut request = LlmRequest {
+            instructions: Vec::new(),
+            contents: context.session.events[0].content.clone(),
+        };
+        let optimizer = ContextOptimizer {
+            token_threshold: 1,
+            compaction_keep_recent: 1,
+            enable_summarization: false,
+            ..ContextOptimizer::new("unused")
+        };
+        let before = count_tokens(&optimizer.model, &request);
+        optimizer.call(&mut context, &mut request).await;
+        assert!(count_tokens(&optimizer.model, &request) < before);
+        assert!(matches!(&context.session.events[0].content[0],
+            ContentItem::ToolCall(call) if call.arguments["content"].as_str() == Some(source.as_str())));
+    }
 }

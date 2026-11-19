@@ -1,82 +1,122 @@
+use std::collections::BTreeMap;
+
 use async_openai::types::chat::{
-    ChatCompletionRequestAssistantMessage, ChatCompletionRequestAssistantMessageArgs,
-    ChatCompletionRequestSystemMessageArgs, ChatCompletionRequestUserMessageArgs, Choice,
-    CreateChatCompletionRequestArgs,
+    ChatChoiceStream, ChatCompletionMessageToolCall, ChatCompletionMessageToolCalls,
+    CompletionUsage, CreateChatCompletionRequest, FinishReason,
 };
-use async_stream::stream;
 use backon::{ExponentialBuilder, Retryable};
-use futures::{Stream, StreamExt};
+use futures::StreamExt;
 
-fn chat_stream(
-    model: &str,
-    system: Option<&str>,
-    prompt: &str,
-) -> impl Stream<Item = anyhow::Result<String>> {
-    stream! {
-        let client = async_openai::Client::new();
-        let mut message = vec![];
+#[derive(Default)]
+pub(crate) struct StreamedCompletion {
+    pub content: Option<String>,
+    pub tool_calls: Vec<ChatCompletionMessageToolCalls>,
+    pub usage: Option<CompletionUsage>,
+}
 
-        if let Some(system) = system {
-            message.push(
-                ChatCompletionRequestSystemMessageArgs::default()
-                    .content(system)
-                    .build()?
-                    .into(),
-            );
+pub(crate) async fn stream_completion(
+    client: &async_openai::Client<async_openai::config::OpenAIConfig>,
+    request: CreateChatCompletionRequest,
+    mut on_text: impl FnMut(&str),
+) -> anyhow::Result<StreamedCompletion> {
+    let mut stream = (|| async { client.chat().create_stream(request.clone()).await })
+        .retry(ExponentialBuilder::default().with_max_times(3))
+        .await?;
+    let mut completion = StreamedCompletion::default();
+    let mut calls = BTreeMap::new();
+    let mut finish = None;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        if chunk.usage.is_some() {
+            completion.usage = chunk.usage;
         }
-
-        message.push(
-            ChatCompletionRequestUserMessageArgs::default()
-                .content(prompt)
-                .build()?
-                .into(),
-        );
-
-        let request = CreateChatCompletionRequestArgs::default()
-            .model(model)
-            .messages(message)
-            .max_tokens(2048u32)
-            .build()?;
-
-        let mut stream = client.chat().create_stream(request).await?;
-
-        while let Some(response_result) = stream.next().await {
-            match response_result {
-                Ok(chunk) => {
-                    if let Some(choice) = chunk.choices.first() && let Some(new_text) = &choice.delta.content {
-                        yield Ok(new_text.clone())
-                    }
-                },
-                Err(err) => yield Err(err.into()),
+        if let Some(choice) = chunk.choices.into_iter().find(|choice| choice.index == 0) {
+            if let Some(text) = &choice.delta.content
+                && !text.is_empty()
+            {
+                on_text(text);
+            }
+            if let Some(reason) = accumulate(choice, &mut completion.content, &mut calls) {
+                finish = Some(reason);
             }
         }
     }
+    anyhow::ensure!(
+        finish.is_some(),
+        "model stream ended before a finished choice"
+    );
+    if !calls.is_empty() {
+        anyhow::ensure!(
+            finish == Some(FinishReason::ToolCalls),
+            "incomplete streamed tool call"
+        );
+    }
+    for call in calls.into_values() {
+        anyhow::ensure!(
+            !call.id.is_empty() && !call.function.name.is_empty(),
+            "missing streamed tool name or ID"
+        );
+        completion
+            .tool_calls
+            .push(ChatCompletionMessageToolCalls::Function(call));
+    }
+    Ok(completion)
 }
 
-pub async fn chat_stream_with_retry(model: &str, system: Option<&str>, prompt: &str) -> anyhow::Result<String> {
-    let op = || async {
-        let s = chat_stream(
-            model,
-            system,
-            prompt,
-        );
-
-        futures::pin_mut!(s);
-        let mut output = String::new();
-        while let Some(result) = s.next().await {
-            match result {
-                Ok(txt) => {
-                    output.push_str(&txt);
-                    print!("{txt}");
-                }
-                Err(err) => {
-                    tracing::error!("\nError while streaming: {}", err);
-                    return Err(err);
-                }
+fn accumulate(
+    choice: ChatChoiceStream,
+    content: &mut Option<String>,
+    calls: &mut BTreeMap<u32, ChatCompletionMessageToolCall>,
+) -> Option<FinishReason> {
+    if let Some(text) = choice.delta.content {
+        content.get_or_insert_with(String::new).push_str(&text);
+    }
+    for chunk in choice.delta.tool_calls.into_iter().flatten() {
+        let call = calls.entry(chunk.index).or_default();
+        if let Some(id) = chunk.id {
+            call.id = id;
+        }
+        if let Some(function) = chunk.function {
+            if let Some(name) = function.name {
+                call.function.name.push_str(&name);
+            }
+            if let Some(arguments) = function.arguments {
+                call.function.arguments.push_str(&arguments);
             }
         }
-        Ok(output)
-    };
+    }
+    choice.finish_reason
+}
 
-    op.retry(ExponentialBuilder::default().with_max_times(3)).await
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn streamed_calls_are_assembled_in_index_order() -> anyhow::Result<()> {
+        let mut content = None;
+        let mut calls = BTreeMap::new();
+        let a = serde_json::from_value(json!({
+            "index":0,
+            "delta":{"content":"一","tool_calls":[
+                {"index":1,"id":"two","function":{"name":"tool_b","arguments":"{\"n\":"}},
+                {"index":0,"id":"one","function":{"name":"tool_a","arguments":"{"}}
+            ]}
+        }))?;
+        assert_eq!(accumulate(a, &mut content, &mut calls), None);
+        let b = serde_json::from_value(json!({
+            "index":0,"finish_reason":"tool_calls",
+            "delta":{"content":"二","tool_calls":[{"index":0,"function":{"arguments":"}"}},{"index":1,"function":{"arguments":"2}"}}]}
+        }))?;
+        assert_eq!(
+            accumulate(b, &mut content, &mut calls),
+            Some(FinishReason::ToolCalls)
+        );
+        assert_eq!(content.as_deref(), Some("一二"));
+        assert_eq!(calls[&0].id, "one");
+        assert_eq!(calls[&0].function.arguments, "{}");
+        assert_eq!(calls[&1].function.arguments, "{\"n\":2}");
+        Ok(())
+    }
 }
