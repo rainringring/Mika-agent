@@ -1,0 +1,16 @@
+{
+  "identifier": "main-window",
+  "description": "Allow the local main window to use the Agent application commands.",
+  "windows": ["main"],
+  "permissions": [
+    "allow-snapshot",
+    "allow-choose-workspace",
+    "allow-send-turn",
+    "allow-confirm-turn",
+    "allow-new-session",
+    "allow-open-session",
+    "allow-delete-session",
+    "allow-save-features",
+    "allow-choose-skills-directory"
+  ]
+}

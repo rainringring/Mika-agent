@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rust AI Agent</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">&gt;_</span>
+      <div>
+        <h1>Rust AI Agent</h1>
+        <p>工作区助手</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div id="model" class="model">DeepSeek</div>
+      <button id="open-settings" type="button" disabled>设置</button>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" aria-label="工作区与会话">
+      <section class="workspace">
+        <h2>工作区</h2>
+        <p id="workspace-path">尚未选择文件夹</p>
+        <button id="choose-workspace" type="button">选择文件夹</button>
+      </section>
+      <section class="session-panel">
+        <h2>会话列表</h2>
+        <div id="sessions"><p class="muted">发送第一条消息后，会话会出现在这里。</p></div>
+      </section>
+      <section class="configuration">
+        <h2>能力状态</h2>
+        <ul id="capabilities"><li class="muted">等待初始化</li></ul>
+      </section>
+    </aside>
+    <main>
+      <header class="chat-heading">
+        <div>
+          <h2 id="chat-title">会话</h2>
+          <p id="status" role="status">正在初始化</p>
+        </div>
+        <button id="new-session" type="button" disabled>新建会话</button>
+      </header>
+      <div class="chat-scroll" id="chat-scroll">
+        <div id="history" aria-label="会话记录"></div>
+        <div id="empty" class="empty">
+          <span aria-hidden="true">↳</span>
+          <h2 id="empty-title">选择工作区</h2>
+          <p id="empty-description">从左侧选择一个文件夹，开始与 Agent 对话。</p>
+        </div>
+      </div>
+      <div id="composer-resize" class="composer-resize" role="separator" aria-label="调整输入框高度"
+           aria-orientation="horizontal" aria-controls="message" aria-valuemin="64" aria-valuemax="340"
+           aria-valuenow="72" tabindex="0"><span aria-hidden="true"></span></div>
+      <div class="bottom">
+        <p id="error" class="error" role="alert" hidden></p>
+        <section id="approval" class="approval" aria-labelledby="approval-title" hidden>
+          <h2 id="approval-title">工具调用审批</h2>
+          <p id="approval-description"></p>
+          <div id="approval-calls"></div>
+          <button id="submit-decisions" class="primary" type="button" disabled>提交审批</button>
+        </section>
+        <form id="composer">
+          <label class="visually-hidden" for="message">任务说明</label>
+          <textarea id="message" rows="2" maxlength="24000" placeholder="描述你希望 Agent 完成的任务…" disabled></textarea>
+          <button id="send" class="primary" type="submit" disabled>发送 <span aria-hidden="true">↗</span></button>
+        </form>
+      </div>
+    </main>
+  </div>
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <div class="settings-heading"><h2 id="delete-title">删除会话</h2></div>
+    <p id="delete-description" class="dialog-description"></p>
+    <div class="settings-footer">
+      <button id="cancel-delete" type="button" autofocus>取消</button>
+      <button id="confirm-delete" class="danger" type="button">删除会话</button>
+    </div>
+  </dialog>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form id="settings-form">
+      <header class="settings-heading">
+        <h2 id="settings-title">设置</h2>
+        <button id="close-settings" type="button">关闭</button>
+      </header>
+      <div class="settings-content">
+        <section class="skills-path">
+          <h3>权限与当前工具</h3>
+          <p class="muted">文件操作限定在所选工作区。写入、删除、解压、导入沙箱和执行代码需要逐次审批；读取的内容可能发送给配置的模型。当前不支持切换审批模式。</p>
+          <p id="available-tools" class="muted"></p>
+        </section>
+        <label class="setting-row">
+          <span><strong>代码沙箱</strong><small>模型可按任务调用 Python、Bash 和工作区文件导入，操作前仍需审批。</small><small id="sandbox-detail"></small></span>
+          <input id="feature-code" name="code" type="checkbox">
+        </label>
+        <label class="setting-row">
+          <span><strong>技能</strong><small>Agent 根据任务按需加载已安装的 SKILL.md。</small></span>
+          <input id="feature-skills" name="skills" type="checkbox">
+        </label>
+        <div class="skills-path">
+          <p id="skills-directory" class="muted"></p>
+          <button id="choose-skills" type="button">更改技能目录</button>
+        </div>
+        <label class="setting-row">
+          <span><strong>长期记忆</strong><small>通过配置的模型提炼记忆，并按工作区保存在本机。</small></span>
+          <input id="feature-memory" name="memory" type="checkbox">
+        </label>
+        <label class="setting-row">
+          <span><strong>音频分析</strong><small id="audio-detail">启用后可在审批通过时把音频发给配置的模型。</small></span>
+          <input id="feature-audio" name="audio" type="checkbox">
+        </label>
+        <p id="settings-error" class="error" role="alert" hidden></p>
+      </div>
+      <footer class="settings-footer">
+        <button id="save-settings" class="primary" type="submit">保存设置</button>
+      </footer>
+    </form>
+  </dialog>
+</body>
+</html>
