@@ -57,13 +57,12 @@ where
     serde_json::from_str(&content).with_context(|| format!("failed to parse LLM output: {content}"))
 }
 
-fn is_retryable(e: &OpenAIError) -> bool {
+pub(super) fn is_retryable(e: &OpenAIError) -> bool {
     match e {
         OpenAIError::Reqwest(_) => true,
-        OpenAIError::ApiError(api) => matches!(
-            api.api_error.r#type.as_deref(),
-            Some("rate_limit_exceeded" | "server_error")
-        ),
+        OpenAIError::ApiError(api) => {
+            api.status_code.is_server_error() || matches!(api.status_code.as_u16(), 408 | 429)
+        }
         _ => false,
     }
 }

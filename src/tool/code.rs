@@ -19,6 +19,7 @@ use crate::{
 };
 
 pub mod bash;
+mod desktop_executor;
 pub mod execute_python;
 pub mod upload;
 pub mod wikipedia;
@@ -38,7 +39,7 @@ pub async fn register_code_tools(toolbox: &mut ToolBox) -> anyhow::Result<String
         .map(discover_skills)
         .unwrap_or_default();
     let skills_prompt = generate_skills_prompt(&skills, "/skills");
-    let mut prompt = register_configured_code_tools(toolbox, settings, None).await?;
+    let mut prompt = register_configured_code_tools(toolbox, settings, None, None, false).await?;
     if !skills_prompt.is_empty() {
         prompt.push_str("\n\n");
         prompt.push_str(&skills_prompt);
@@ -50,6 +51,8 @@ pub(crate) async fn register_configured_code_tools(
     toolbox: &mut ToolBox,
     settings: CodeExecutionSettings,
     lifetime: Option<Duration>,
+    output_workspace: Option<crate::application::Workspace>,
+    temporary: bool,
 ) -> anyhow::Result<String> {
     let CodeExecutionSettings {
         workspace,
@@ -62,14 +65,25 @@ pub(crate) async fn register_configured_code_tools(
     if let Some(lifetime) = lifetime {
         cfg.lifetime = lifetime;
     }
-    let sandbox: Arc<dyn CodeExecutor> =
-        Arc::new(PodmanSandbox::start_with_tools(cfg, tools.clone()).await?);
+    let sandbox: Arc<dyn CodeExecutor> = if output_workspace.is_some() {
+        Arc::new(desktop_executor::DesktopExecutor::new(
+            cfg,
+            tools.clone(),
+            temporary,
+        ))
+    } else {
+        Arc::new(PodmanSandbox::start_with_tools(cfg, tools.clone()).await?)
+    };
 
     let python = ExecutePythonTool::new(sandbox.clone());
     toolbox.insert(python.name().to_owned(), Box::new(python));
 
     let bash = BashTool::new(sandbox.clone());
     toolbox.insert(bash.name().to_owned(), Box::new(bash));
+    if let Some(workspace) = output_workspace {
+        let export = crate::application::workspace_export(workspace, sandbox.clone());
+        toolbox.insert(export.name().to_owned(), export);
+    }
 
     if let Some(root) = upload_root {
         let upload =

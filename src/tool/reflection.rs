@@ -48,8 +48,13 @@ impl Tool for ReflectionTool {
         false
     }
 
-    async fn execute(&self, args_json: &str, _context: &ExecutionContext) -> anyhow::Result<String> {
-        let args: ReflectionArgs = serde_json::from_str(args_json).context("invalid reflection arguments")?;
+    async fn execute(
+        &self,
+        args_json: &str,
+        _context: &ExecutionContext,
+    ) -> anyhow::Result<String> {
+        let args: ReflectionArgs =
+            serde_json::from_str(args_json).context("invalid reflection arguments")?;
         let result = reflection(&args.analysis, args.need_replan);
         Ok(result)
     }

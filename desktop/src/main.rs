@@ -1,14 +1,16 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod app_launch;
+mod browser;
 mod commands;
+mod host_shell;
 mod storage;
+mod verification;
 
-use ai_agent::tool::mcp::server;
 use anyhow::Context;
-use commands::{
-    Desktop, choose_skills_directory, choose_workspace, confirm_turn, delete_session, new_session,
-    open_session, save_features, send_turn, snapshot,
-};
+use browser::open_message_link;
+use commands::{Desktop, snapshot};
+use mika::tool::mcp::server;
 use std::{fs, path::Path};
 use tauri::{Manager, WebviewWindowBuilder};
 
@@ -58,14 +60,22 @@ fn main() -> anyhow::Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
-            choose_workspace,
-            send_turn,
-            confirm_turn,
-            new_session,
-            open_session,
-            delete_session,
-            save_features,
-            choose_skills_directory
+            commands::sessions::choose_workspace,
+            commands::chat::send_turn,
+            commands::chat::stop_turn,
+            commands::chat::cancel_pending_turn,
+            commands::chat::confirm_turn,
+            commands::sessions::new_session,
+            commands::sessions::open_session,
+            commands::sessions::delete_session,
+            commands::preferences::save_features,
+            commands::preferences::save_session_preferences,
+            commands::preferences::choose_skills_directory,
+            commands::workspace::choose_attachments,
+            commands::workspace::remove_attachment,
+            commands::workspace::undo_file_operation,
+            commands::workspace::open_artifact_directory,
+            open_message_link
         ])
         .run(tauri::generate_context!())?;
     Ok(())

@@ -29,40 +29,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ai-agent"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-openai",
- "async-trait",
- "backon",
- "base64 0.23.1",
- "calamine",
- "chrono",
- "csv",
- "dotenvy",
- "futures",
- "lopdf",
- "quick-xml",
- "reqwest",
- "rmcp",
- "rusqlite",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "termimad",
- "thiserror",
- "tiktoken-rs",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "urlencoding",
- "uuid",
- "zip",
-]
-
-[[package]]
 name = "alloc-no-stdlib"
 version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1651,6 +1617,42 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "mika"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-openai",
+ "async-trait",
+ "backon",
+ "base64 0.23.1",
+ "calamine",
+ "chrono",
+ "csv",
+ "dotenvy",
+ "futures",
+ "lopdf",
+ "quick-xml",
+ "regex",
+ "reqwest",
+ "rmcp",
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "termimad",
+ "thiserror",
+ "tiktoken-rs",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "urlencoding",
+ "uuid",
+ "zip",
+]
 
 [[package]]
 name = "mime"

@@ -40,6 +40,7 @@ pub struct PodmanConfig {
     pub lifetime: Duration,
     pub exec_timeout: Duration,
     pub env: Vec<(String, String)>,
+    pub(crate) temporary_workspace: Option<Arc<tempfile::TempDir>>,
 }
 
 impl PodmanConfig {
@@ -57,7 +58,16 @@ impl PodmanConfig {
             lifetime: Duration::from_secs(300),
             exec_timeout: Duration::from_secs(30),
             env: vec![],
+            temporary_workspace: None,
         }
+    }
+
+    pub(crate) fn use_temporary_workspace(&mut self) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.workspace)?;
+        let directory = Arc::new(tempfile::tempdir_in(&self.workspace)?);
+        self.workspace = directory.path().to_owned();
+        self.temporary_workspace = Some(directory);
+        Ok(())
     }
 }
 
@@ -66,6 +76,7 @@ pub fn build_run_args(cfg: &PodmanConfig, name: &str, runtime_dir: &Path) -> Vec
         "run".into(),
         "-d".into(),
         "--rm".into(),
+        "--pull=never".into(),
         format!("--name={name}"),
         format!("--memory={}", cfg.memory),
         format!("--cpus={}", cfg.cpus),
@@ -108,7 +119,7 @@ fn reject_symlinks(base: &Path, rel: &Path) -> Result<(), SandboxError> {
     for c in rel.components() {
         cur.push(c);
         if let Ok(meta) = std::fs::symlink_metadata(&cur)
-            && meta.file_type().is_symlink()
+            && is_link(&meta)
         {
             return Err(SandboxError::InvalidPath(format!(
                 "symlink in path: {}",
@@ -117,6 +128,18 @@ fn reject_symlinks(base: &Path, rel: &Path) -> Result<(), SandboxError> {
         }
     }
     Ok(())
+}
+
+fn is_link(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
 }
 
 pub fn write_into_workspace(
@@ -181,6 +204,45 @@ fn podman_command(binary: &str) -> Command {
     command.creation_flags(0x0800_0000);
     command.kill_on_drop(true);
     command
+}
+
+#[cfg(windows)]
+pub(crate) async fn ensure_machine(binary: &str) -> Result<(), SandboxError> {
+    static START: Mutex<()> = Mutex::const_new(());
+    let _guard = START.lock().await;
+    let connected = || async {
+        tokio::time::timeout(
+            Duration::from_secs(6),
+            podman_command(binary)
+                .args(["info", "--format", "{{.Host.OS}}"])
+                .output(),
+        )
+        .await
+        .is_ok_and(|result| result.is_ok_and(|output| output.status.success()))
+    };
+    if connected().await {
+        return Ok(());
+    }
+    let start = tokio::time::timeout(
+        Duration::from_secs(95),
+        podman_command(binary)
+            .args(["machine", "start", "--no-info"])
+            .output(),
+    )
+    .await
+    .map_err(|_| {
+        SandboxError::Podman("启动 Podman 虚拟机超时，检查 Podman Desktop 或 WSL 后重试".into())
+    })??;
+    for _ in 0..8 {
+        if connected().await {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(750)).await;
+    }
+    Err(SandboxError::Podman(format!(
+        "无法启动或连接已有的 Podman 虚拟机：{}",
+        String::from_utf8_lossy(&start.stderr).trim()
+    )))
 }
 
 async fn remove_container(binary: &str, name: &str) {
@@ -339,6 +401,31 @@ impl CodeExecutor for PodmanSandbox {
         write_into_workspace(&self.cfg.workspace, path, bytes)
     }
 
+    async fn read_artifact(
+        &self,
+        path: &WorkspacePath,
+        limit: u64,
+    ) -> Result<Vec<u8>, SandboxError> {
+        use std::io::Read;
+        let _runner = self.runner.lock().await;
+        let root = self.cfg.workspace.canonicalize()?;
+        reject_symlinks(&root, path.as_path())?;
+        let path = root.join(path.as_path()).canonicalize()?;
+        if !path.starts_with(&root) || !path.is_file() {
+            return Err(SandboxError::InvalidPath("只能导出沙箱中的普通文件".into()));
+        }
+        let mut output = Vec::new();
+        std::fs::File::open(path)?
+            .take(limit + 1)
+            .read_to_end(&mut output)?;
+        if output.len() as u64 > limit {
+            return Err(SandboxError::Protocol(format!(
+                "沙箱产物超过 {} MiB 上限",
+                limit / (1024 * 1024)
+            )));
+        }
+        Ok(output)
+    }
     async fn shutdown(&self) -> Result<(), SandboxError> {
         remove_container(&self.cfg.binary, &self.name).await;
         Ok(())

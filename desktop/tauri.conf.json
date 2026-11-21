@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Rust AI Agent",
+  "productName": "Mika",
   "version": "0.1.0",
   "identifier": "local.rustagent.desktop",
   "build": { "frontendDist": "ui" },
@@ -10,7 +10,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "Rust AI Agent",
+        "title": "Mika",
         "width": 1160,
         "height": 780,
         "minWidth": 720,

@@ -1,10 +1,12 @@
 use std::sync::Arc;
 
-
-use crate::{sandbox::{CodeExecutor, CommandResult}, tool::tool::Tool};
+use crate::agent::ExecutionContext;
+use crate::{
+    sandbox::{CodeExecutor, CommandResult},
+    tool::tool::Tool,
+};
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use crate::agent::ExecutionContext;
 
 #[derive(serde::Deserialize)]
 struct Args {
@@ -29,7 +31,7 @@ pub struct BashTool {
 
 impl BashTool {
     pub fn new(executor: Arc<dyn CodeExecutor>) -> Self {
-        Self {executor}
+        Self { executor }
     }
 }
 
@@ -58,6 +60,9 @@ impl Tool for BashTool {
     ) -> anyhow::Result<String> {
         let args: Args = serde_json::from_str(args_json)?;
         let result = self.executor.run_bash(&args.command).await?;
+        if result.exit_code != 0 {
+            anyhow::bail!("{}", format_command_result(&result));
+        }
         Ok(format_command_result(&result))
     }
 
@@ -65,4 +70,3 @@ impl Tool for BashTool {
         true
     }
 }
-

@@ -25,7 +25,11 @@ impl Tool for CalculatorTool {
             .expect("Failed to serialize CalculatorArgs schema")
     }
 
-    async fn execute(&self, args_json: &str, _context: &ExecutionContext) -> anyhow::Result<String> {
+    async fn execute(
+        &self,
+        args_json: &str,
+        _context: &ExecutionContext,
+    ) -> anyhow::Result<String> {
         let args: CalculatorArgs = serde_json::from_str(args_json)?;
         let result = calculator(&args.operator, args.first_number, args.second_number);
         match result {

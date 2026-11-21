@@ -6,11 +6,19 @@
     "allow-snapshot",
     "allow-choose-workspace",
     "allow-send-turn",
+    "allow-stop-turn",
+    "allow-cancel-pending-turn",
     "allow-confirm-turn",
     "allow-new-session",
     "allow-open-session",
     "allow-delete-session",
     "allow-save-features",
-    "allow-choose-skills-directory"
+    "allow-save-session-preferences",
+    "allow-choose-skills-directory",
+    "allow-choose-attachments",
+    "allow-remove-attachment",
+    "allow-undo-file-operation",
+    "allow-open-artifact-directory",
+    "allow-open-message-link"
   ]
 }

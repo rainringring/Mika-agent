@@ -13,7 +13,7 @@ pub struct ActionPlan {
 pub struct ActionStep {
     pub index: u8,
     pub description: String,
-    pub tool_hint: Option<String>
+    pub tool_hint: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

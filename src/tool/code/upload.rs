@@ -1,10 +1,11 @@
-use async_trait::async_trait;
 use anyhow::Context;
+use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use tokio::io::AsyncReadExt;
 
 use crate::{
     agent::ExecutionContext,
@@ -84,7 +85,10 @@ impl Tool for UploadFileTool {
         _context: &ExecutionContext,
     ) -> anyhow::Result<String> {
         let args: Args = serde_json::from_str(args_json)?;
-        let real = self.policy.check(Path::new(&args.local_path)).map_err(anyhow::Error::msg)?;
+        let real = self
+            .policy
+            .check(Path::new(&args.local_path))
+            .map_err(anyhow::Error::msg)?;
         let dest_raw = match &args.sandbox_path {
             Some(p) => p.clone(),
             None => real
@@ -93,8 +97,20 @@ impl Tool for UploadFileTool {
                 .unwrap_or_default(),
         };
         let dest = WorkspacePath::parse(&dest_raw)?;
-        let bytes = tokio::fs::read(&real).await.context("读取上传源文件失败")?;
-        self.executor.write_file(&dest, &bytes).await.context("写入沙箱工作目录失败")?;
+        let limit = crate::application::MAX_ATTACHMENT_BYTES;
+        let mut bytes = Vec::new();
+        tokio::fs::File::open(&real)
+            .await
+            .context("打开上传源文件失败")?
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .context("读取上传源文件失败")?;
+        anyhow::ensure!(bytes.len() as u64 <= limit, "单个沙箱导入文件最大 32 MiB");
+        self.executor
+            .write_file(&dest, &bytes)
+            .await
+            .context("写入沙箱工作目录失败")?;
         Ok(format!(
             "Successfully uploaded '{}' to '/workspace/{}'",
             args.local_path,
@@ -119,7 +135,9 @@ mod tests {
         let other = outside.path().join("other.txt");
         std::fs::write(&file, b"hello").unwrap();
         std::fs::write(&other, b"outside").unwrap();
-        let policy = UploadPolicy { allowed_root: root.path().to_path_buf() };
+        let policy = UploadPolicy {
+            allowed_root: root.path().to_path_buf(),
+        };
 
         assert_eq!(policy.check(&file).unwrap(), file.canonicalize().unwrap());
         assert!(policy.check(root.path()).is_err());

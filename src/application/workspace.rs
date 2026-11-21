@@ -11,18 +11,66 @@ use crate::{
     tool::{Tool, ToolBox, file_unzip::execute::unzip_into_new_directory},
 };
 
+mod undo;
 mod write;
+pub use undo::UndoAction;
 pub use write::WriteFileTool;
+pub(crate) use write::workspace_export;
+pub use write::{MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_BYTES};
 
 #[derive(Clone)]
 pub struct Workspace {
     root: PathBuf,
     protected: Vec<PathBuf>,
+    undo_db: Option<PathBuf>,
 }
 
 impl Workspace {
     pub(super) fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn with_undo(mut self, directory: &Path) -> Self {
+        self.undo_db = Some(directory.join("file-undo.sqlite"));
+        self
+    }
+
+    pub fn latest_undo(&self) -> anyhow::Result<Option<UndoAction>> {
+        undo::latest(self)
+    }
+
+    pub fn undo_file_operation(&self, expected_id: &str) -> anyhow::Result<()> {
+        undo::revert(self, expected_id)
+    }
+
+    pub fn has_output_file(&self, path: &str) -> bool {
+        self.output_directory(path).is_ok()
+    }
+
+    pub fn output_directory(&self, path: &str) -> anyhow::Result<PathBuf> {
+        let file = self.resolve(path, false)?;
+        ensure!(file.is_file(), "成品文件已移走或不存在");
+        Ok(file.parent().context("成品文件没有所在目录")?.to_owned())
+    }
+
+    pub fn import_attachments(&self, sources: &[PathBuf]) -> anyhow::Result<Vec<(String, String)>> {
+        write::import_attachments(self, sources, &self.protected)
+    }
+
+    pub fn has_attachment(&self, path: &str) -> bool {
+        let mut parts = Path::new(path).components();
+        matches!(parts.next(), Some(Component::Normal(folder)) if folder.to_string_lossy().starts_with("agent-attachments-"))
+            && matches!(parts.next(), Some(Component::Normal(_)))
+            && parts.next().is_none()
+            && self.has_output_file(path)
+    }
+
+    pub fn attachment_bytes(&self, path: &str) -> Option<u64> {
+        if !self.has_attachment(path) {
+            return None;
+        }
+        let path = self.resolve(path, false).ok()?;
+        fs::metadata(path).ok().map(|metadata| metadata.len())
     }
 
     pub(super) fn scope_upload_tool(&self, toolbox: &mut ToolBox) {
@@ -49,7 +97,11 @@ impl Workspace {
             !protected.iter().any(|path| root.starts_with(path)),
             "请选择应用配置目录以外的工作区"
         );
-        Ok(Self { root, protected })
+        Ok(Self {
+            root,
+            protected,
+            undo_db: None,
+        })
     }
 
     fn check(&self, path: &Path) -> anyhow::Result<()> {
@@ -174,6 +226,9 @@ impl Tool for ScopedTool {
     }
 
     fn description(&self) -> &str {
+        if self.name() == "delete_files" && self.workspace.undo_db.is_some() {
+            return "Deletes a workspace file after approval and retains its contents for undo.";
+        }
         self.tool.description()
     }
 
@@ -197,6 +252,11 @@ impl Tool for ScopedTool {
         let resolved = self
             .workspace
             .resolve(value, self.name() == "delete_files")?;
+        if self.name() == "delete_files" && self.workspace.undo_db.is_some() {
+            let workspace = self.workspace.clone();
+            return tokio::task::spawn_blocking(move || undo::delete(&workspace, &resolved))
+                .await?;
+        }
         if self.name() == "unzip_file" {
             let destination = match args["extract_to"].as_str() {
                 Some(value) => self.workspace.candidate(value)?,
@@ -221,6 +281,31 @@ impl Tool for ScopedTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imports_external_documents_without_overwriting_or_copying_private_files() {
+        let root = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let protected = tempfile::tempdir().unwrap();
+        let file = source.path().join("input.csv");
+        let private = protected.path().join("secret.csv");
+        fs::write(&file, "count\n3").unwrap();
+        fs::write(&private, "private").unwrap();
+        let workspace = Workspace::new(root.path(), &[protected.path().to_owned()]).unwrap();
+        assert!(
+            workspace
+                .import_attachments(&[file.clone(), private])
+                .is_err()
+        );
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        let imported = workspace.import_attachments(&[file]).unwrap();
+        assert_eq!(imported[0].0, "input.csv");
+        assert!(workspace.has_attachment(&imported[0].1));
+        assert_eq!(
+            fs::read_to_string(root.path().join(&imported[0].1)).unwrap(),
+            "count\n3"
+        );
+    }
 
     struct UploadProbe;
 

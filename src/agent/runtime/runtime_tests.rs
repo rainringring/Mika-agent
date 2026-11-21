@@ -131,7 +131,7 @@ async fn pending_confirmation_is_preserved_and_executes_once() {
         .execute_tool_calls(&mut ctx, &tool_calls)
         .await
         .unwrap();
-    agent.prepare_llm_request(&mut ctx).await.unwrap();
+    agent.resolve_confirmations(&mut ctx).await.unwrap();
     assert!(ctx.state_mut().contains_key("pending_tool_calls"));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let pending = agent
@@ -150,8 +150,8 @@ async fn pending_confirmation_is_preserved_and_executes_once() {
         }])
         .unwrap(),
     );
-    agent.prepare_llm_request(&mut ctx).await.unwrap();
-    agent.prepare_llm_request(&mut ctx).await.unwrap();
+    agent.resolve_confirmations(&mut ctx).await.unwrap();
+    agent.resolve_confirmations(&mut ctx).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(!ctx.state_mut().contains_key("pending_tool_calls"));
 }

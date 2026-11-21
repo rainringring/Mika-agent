@@ -3,7 +3,8 @@ use calamine::{Reader, open_workbook_auto_from_rs};
 use quick_xml::{events::Event, name::QName};
 use std::io::{Cursor, Read};
 
-const MAX_INPUT: usize = 20 * 1024 * 1024;
+pub(super) const MAX_INPUT: usize = 32 * 1024 * 1024;
+const MAX_ARCHIVE_EXPANSION: u64 = 64 * 1024 * 1024;
 const MAX_TEXT: usize = 200_000;
 const MAX_FILES: usize = 100;
 
@@ -21,8 +22,8 @@ fn checked_archive(bytes: &[u8]) -> anyhow::Result<zip::ZipArchive<Cursor<&[u8]>
         total = total
             .checked_add(entry.size())
             .ok_or_else(|| anyhow::anyhow!("archive too large"))?;
-        if total > MAX_INPUT as u64 {
-            anyhow::bail!("archive expands beyond 20 MB");
+        if total > MAX_ARCHIVE_EXPANSION {
+            anyhow::bail!("archive expands beyond 64 MiB");
         }
     }
     Ok(archive)
@@ -42,7 +43,7 @@ pub fn extract(name: &str, bytes: &[u8]) -> anyhow::Result<String> {
 
 fn extract_inner(name: &str, bytes: &[u8], depth: usize) -> anyhow::Result<String> {
     if bytes.len() > MAX_INPUT {
-        anyhow::bail!("attachment exceeds 20 MB");
+        anyhow::bail!("attachment exceeds 32 MiB");
     }
     let ext = std::path::Path::new(name)
         .extension()

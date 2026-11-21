@@ -14,8 +14,30 @@ pub trait Tool: Send + Sync {
 
     async fn execute(&self, args_json: &str, context: &ExecutionContext) -> anyhow::Result<String>;
 
+    fn check_context(&self, _context: &ExecutionContext) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    /// Use the normal tool approval flow for an explicit request the tool can parse locally.
+    fn direct_arguments(&self, _context: &ExecutionContext) -> Option<Value> {
+        None
+    }
+
+    /// Return a final receipt when this success fulfills the current request on its own.
+    fn completion_receipt(
+        &self,
+        _arguments: &Value,
+        _context: &ExecutionContext,
+    ) -> Option<String> {
+        None
+    }
+
     fn requires_confirmation(&self) -> bool {
         false
+    }
+
+    fn requires_confirmation_for(&self, _arguments: &Value) -> bool {
+        self.requires_confirmation()
     }
 
     fn confirmation_message_template(&self) -> &str {
@@ -26,6 +48,16 @@ pub trait Tool: Send + Sync {
         self.confirmation_message_template()
             .replace("{name}", self.name())
             .replace("{arguments}", &arguments.to_string())
+    }
+
+    /// Resolve the details the user will approve before entering the confirmation flow.
+    async fn prepare_confirmation(
+        &self,
+        arguments: Value,
+        _context: &ExecutionContext,
+    ) -> anyhow::Result<(Value, String)> {
+        let message = self.get_confirmation_message(&arguments);
+        Ok((arguments, message))
     }
 
     fn definition(&self) -> anyhow::Result<ChatCompletionTools> {

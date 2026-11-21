@@ -6,5 +6,5 @@ async fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .with_max_level(tracing::Level::WARN)
         .init();
-    ai_agent::terminal::run(std::env::args().skip(1).collect()).await
+    mika::terminal::run(std::env::args().skip(1).collect()).await
 }

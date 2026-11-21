@@ -44,6 +44,9 @@ impl Tool for ExecutePythonTool {
     ) -> anyhow::Result<String> {
         let args: Args = serde_json::from_str(args_json)?;
         let result = self.executor.run_python(&args.code).await?;
+        if result.error.is_some() {
+            anyhow::bail!("{}", result.to_json());
+        }
         Ok(result.to_json())
     }
 

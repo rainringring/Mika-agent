@@ -3,13 +3,40 @@
 const ui = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), node => [node.id, node]));
 const bridge = window.__TAURI__?.core;
 const featureNames = ["code", "skills", "memory", "audio"];
+const artifactTools = new Set(["write_file", "export_sandbox_file"]);
+const hostTools = new Set(["execute_host_powershell", "open_wechat", "open_desktop_app"]);
+const toolLabels = {
+  create_tasks: "更新任务计划",
+  reflection: "检查任务进度",
+  list_files: "查看目录",
+  read_file: "读取文件",
+  write_file: "写入文件",
+  delete_files: "删除文件",
+  export_sandbox_file: "导出文件",
+  upload_file: "导入沙箱",
+  execute_python: "执行沙箱 Python",
+  bash_tool: "执行沙箱 Bash",
+  execute_host_powershell: "执行本机 PowerShell",
+  open_wechat: "打开微信",
+  open_desktop_app: "打开桌面应用",
+  open_browser: "打开浏览器",
+  load_skill: "加载技能",
+  web_search: "搜索网页",
+};
 let snapshot = null;
 let operation = "";
+let operationDone = Promise.resolve();
 let failure = "";
 let liveStatus = "";
 let liveMessage = null;
 let lastFinished = null;
 let deleteTarget = null;
+let undoTarget = null;
+let undoNotice = "";
+let undoBusy = false;
+let liveTrace = null;
+let runningStream = null;
+let editDraft = null;
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -20,34 +47,95 @@ function element(tag, text, className) {
 
 function updateControls() {
   const active = snapshot?.active;
-  const pending = active?.pending.length > 0;
-  const writing = active?.pending.some(entry => entry.tool_call.name === "write_file");
-  ui["choose-workspace"].disabled = Boolean(operation || !snapshot);
-  ui["new-session"].disabled = Boolean(operation || !active?.can_run);
-  ui["open-settings"].disabled = Boolean(operation || !snapshot);
-  ui["close-settings"].disabled = Boolean(operation);
-  ui["choose-skills"].disabled = Boolean(operation);
-  ui["save-settings"].disabled = Boolean(operation);
+  const busy = Boolean(operation) || undoBusy;
+  const streaming = Boolean(runningStream);
+  const pendingCount = active?.pending.length ?? 0;
+  const pending = pendingCount > 0;
+  const readOnly = active?.preferences.permission === "read_only";
+  const canUseWorkspace = Boolean(active?.can_run);
+  const sendBlock = composerBlock(active);
+  ui["choose-workspace"].disabled = busy || !snapshot;
+  ui["new-session"].disabled = busy || !canUseWorkspace;
+  ui["open-settings"].disabled = busy || !snapshot;
+  ui["close-settings"].disabled = busy;
+  ui["choose-skills"].disabled = busy;
+  ui["save-settings"].disabled = busy || pending;
+  ui["permission-mode"].disabled = busy || pending || !canUseWorkspace;
+  ui["reasoning-level"].disabled = ui["permission-mode"].disabled || !snapshot?.reasoning_supported;
+  ui["reversible-only"].disabled = ui["permission-mode"].disabled;
+  ui["reasoning-level"].title = snapshot?.reasoning_supported ? "仅修改当前会话" : "当前模型未开放可调推理强度";
   for (const feature of featureNames) {
-    ui[`feature-${feature}`].disabled = Boolean(operation || (feature === "audio" && !snapshot?.audio_configured));
+    ui[`feature-${feature}`].disabled = busy || (feature === "audio" && !snapshot?.audio_configured);
   }
-  for (const button of ui.sessions.querySelectorAll("button")) button.disabled = Boolean(operation);
-  ui["confirm-delete"].disabled = Boolean(operation);
-  ui["cancel-delete"].disabled = Boolean(operation);
-  ui.message.disabled = Boolean(operation || !active?.can_run || !snapshot.credentials_ready || pending || active.error);
-  ui.send.disabled = ui.message.disabled || !ui.message.value.trim();
-  ui.composer.hidden = pending;
+  for (const button of ui.sessions.querySelectorAll("button")) button.disabled = busy;
+  ui["confirm-delete"].disabled = busy;
+  ui["cancel-delete"].disabled = busy;
+  ui["undo-operation"].hidden = !active;
+  ui["undo-operation"].disabled = undoBusy;
+  ui["confirm-undo"].disabled = undoBusy;
+  ui["cancel-undo"].disabled = undoBusy;
+  ui.message.disabled = busy || pending;
+  ui["choose-attachments"].disabled = busy || pending || !canUseWorkspace || readOnly || (active?.attachments.length ?? 0) >= 8;
+  ui["choose-attachments"].title = readOnly
+    ? "导入附件会在工作区创建副本，请先切换权限模式"
+    : "添加文档或数据文件，副本会保存在工作区";
+  for (const button of ui["attachment-list"].querySelectorAll("button")) button.disabled = busy || pending;
+  ui["attachment-list"].hidden = pending || !active?.attachments.length;
+  ui.send.disabled = busy || pending || Boolean(sendBlock) || !ui.message.value.trim();
+  ui.send.hidden = streaming;
+  ui["stop-generation"].hidden = !streaming;
+  ui["stop-generation"].disabled = !runningStream?.turnId || runningStream.stopping;
+  ui["stop-generation"].textContent = runningStream?.stopping ? "正在停止…" : "停止生成";
+  ui["stop-pending"].disabled = busy || !pending;
+  ui.approval.hidden = !pending || streaming;
+  ui["edit-notice"].hidden = !editDraft;
+  ui["cancel-edit"].disabled = busy || pending;
+  for (const button of ui.history.querySelectorAll("[data-edit-message]")) {
+    button.disabled = busy || pending || Boolean(sendBlock);
+  }
+  ui.composer.hidden = pending && !streaming;
   ui["composer-resize"].hidden = pending;
-  const radios = Array.from(ui["approval-calls"].querySelectorAll("input"));
-  for (const input of radios) input.disabled = Boolean(operation);
-  ui["submit-decisions"].disabled = Boolean(operation || !pending || radios.filter(input => input.checked).length !== active.pending.length);
-  const state = !operation && (active?.error ? "failed" : active?.id && active.id === lastFinished ? "done" : "");
-  ui.status.dataset.state = state || "";
-  ui.status.textContent = liveStatus || operation || (
-    pending ? (writing ? "等待写入审批 · 尚未生成文件" : "等待工具审批")
-      : state === "failed" ? "任务失败" : state === "done" ? "本轮任务已结束 · 可查看结果"
-      : active && !active.can_run ? "工作区不可用 · 可查看历史" : active ? "就绪" : "尚未选择工作区"
-  );
+  const showNotice = !busy && !pending && Boolean(sendBlock);
+  ui["composer-notice"].hidden = !showNotice;
+  if (ui["composer-help"].textContent !== sendBlock) ui["composer-help"].textContent = sendBlock;
+  ui["retry-startup"].hidden = Boolean(snapshot || !failure || !bridge);
+
+  const radios = [...ui["approval-calls"].querySelectorAll("input")];
+  for (const input of radios) input.disabled = busy;
+  ui["submit-decisions"].disabled = busy || !pending || radios.filter(input => input.checked).length !== pendingCount;
+  const [status, state] = chatStatus(active);
+  ui.status.dataset.state = state;
+  if (ui.status.textContent !== status) ui.status.textContent = status;
+}
+
+function composerBlock(active) {
+  if (!snapshot) return "初始化后可以发送消息。";
+  if (!active) return "选择工作区后可以发送消息。";
+  if (!active.can_run) return "工作区不可用，请重新选择文件夹。";
+  if (snapshot.config_error) return `请修复 ${snapshot.config_dir}\\.env 中的配置，然后重启应用。`;
+  if (!snapshot.credentials_ready) return `请在 ${snapshot.config_dir}\\.env 中配置 OPENAI_API_KEY，然后重启应用。`;
+  return "";
+}
+
+function chatStatus(active) {
+  if (undoBusy) return ["正在撤回文件操作…", ""];
+  if (operation) return [liveStatus || operation, ""];
+  if (undoNotice) return [undoNotice, "done"];
+  if (active?.pending.length) {
+    const writing = active.pending.some(entry => artifactTools.has(entry.tool_call.name));
+    return [writing ? "等待写入审批 · 尚未生成文件" : "等待工具审批", ""];
+  }
+  const verified = active?.verified_files.length > 0;
+  if (active?.error) return [verified ? "文件已落盘 · 后续步骤中断" : "本轮执行中断 · 可继续", "failed"];
+  if (active?.stopped) return ["已停止生成", ""];
+  if (active?.verification_warning) return [verified ? "部分产物已落盘" : "缺少产物落盘证据", "failed"];
+  if (active?.source_warning) return ["来源待核验", "failed"];
+  if (!snapshot) return [failure ? "初始化失败" : "正在初始化", failure ? "failed" : ""];
+  if (!active) return ["尚未选择工作区", ""];
+  if (!active.can_run) return ["工作区不可用 · 可查看历史", ""];
+  if (!snapshot.credentials_ready) return ["等待模型配置", ""];
+  if (active.id === lastFinished) return [verified ? "文件已落盘 · 本轮回复结束" : "本轮回复结束", "done"];
+  return ["就绪", ""];
 }
 
 function renderSessions(active) {
@@ -89,87 +177,228 @@ function renderCapabilities(active) {
   };
   for (const [name, status] of [
     ["文件读取与交付", active?.tools?.includes("write_file") ? "已启用" : "待初始化"],
+    ...(active ? [["打开桌面应用", "按次确认"]] : []),
+    ...(active?.preferences.permission === "full_access" ? [["本机 PowerShell", active.tools.includes("execute_host_powershell") ? "按次确认" : "仅可撤回模式限制"]] : []),
     ["导入文件到沙箱", active?.tools?.includes("upload_file") ? "已启用" : "沙箱连接后可用"],
-    ["代码沙箱", statusFor("code", active?.code, "待连接", "Podman 不可用")],
+    ["代码沙箱", active?.code ? "按需启动" : statusFor("code", false, "选择工作区后可用", "工具不可用")],
     ["技能", !prefs.skills ? "关闭" : active?.unavailable.includes("技能") ? "目录不可用" : active?.skills ? `${active.skills} 项` : "待安装技能"],
-    ["长期记忆", statusFor("memory", active?.memory, "待初始化")],
+    ["长期记忆", active?.memory && !active.preferences.allow_irreversible
+      ? "仅检索" : statusFor("memory", active?.memory, "待初始化")],
     ["音频", statusFor("audio", snapshot.audio_configured, "待初始化", "缺少模型配置")],
     ["费用 MCP", active?.mcp.includes("expense_mcp_server") ? "已连接" : "待连接"],
     ["维基百科 MCP", active?.mcp.includes("wikipedia_mcp_server") ? "已连接" : "待连接"],
   ]) {
     const row = element("li", undefined, "capability");
-    const enabled = ["已启用", "已连接"].includes(status) || status.endsWith(" 项");
+    const enabled = ["已启用", "已连接", "按需启动"].includes(status) || status.endsWith(" 项");
     row.append(element("span", name), element("span", status, enabled ? "enabled" : ""));
     ui.capabilities.append(row);
   }
 }
 
-function message(author, content, role) {
+function message(author, content, role, event) {
   const entry = element("article", undefined, role === "user" ? "message user" : "message");
-  entry.append(element("h3", role === "user" ? "你" : author), element("pre", content));
+  const header = element("header", undefined, "message-header");
+  const title = role === "user" ? "你" : event?.execution_id === "stopped" ? author + " · 已停止" : author;
+  header.append(element("h3", title));
+  if (content) {
+    const actions = element("div", undefined, "message-actions");
+    const copy = element("button", "复制");
+    copy.type = "button";
+    copy.title = "复制原文";
+    copy.addEventListener("click", () => copyMessage(copy, content));
+    actions.append(copy);
+    if (role === "user" && event) {
+      const edit = element("button", "编辑");
+      edit.type = "button";
+      edit.title = "编辑后从这条消息重新发送";
+      edit.dataset.editMessage = event.id;
+      edit.disabled = Boolean(operation);
+      edit.addEventListener("click", () => beginMessageEdit(event.id, content));
+      actions.append(edit);
+    }
+    header.append(actions);
+  }
+  const body = element("div", undefined, "markdown");
+  renderMarkdown(body, content);
+  entry.append(header, body);
   return entry;
+}
+
+async function copyMessage(button, text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = "已复制";
+    setTimeout(() => { button.textContent = "复制"; }, 1400);
+  } catch {
+    failure = "无法访问系统剪贴板。";
+    renderError();
+  }
+}
+
+function beginMessageEdit(id, content) {
+  if (operation || snapshot?.active?.pending.length) return;
+  editDraft = { id, previous: editDraft?.previous ?? ui.message.value };
+  ui.message.value = content;
+  focusComposer();
 }
 
 function trace(title, content) {
   const entry = element("details", undefined, "trace");
-  entry.append(element("summary", title), element("pre", content));
+  entry.append(element("summary", title), element("pre", compact(content, 12000)));
   return entry;
 }
 
-function eventNodes(event) {
-  const fragment = document.createDocumentFragment();
+function compact(text, limit = 100) {
+  return text.length <= limit ? text : text.slice(0, limit) + "…";
+}
+
+function traceGroup(container, id, expanded = false) {
+  const entry = element("details", undefined, "trace workflow");
+  const summary = element("summary", "执行过程");
+  const steps = element("div", undefined, "workflow-steps");
+  entry.dataset.turnId = id;
+  entry.open = expanded;
+  entry.append(summary, steps);
+  container.append(entry);
+  return { entry, summary, steps, calls: new Map(), highlight: "", count: 0, reasoned: false };
+}
+
+function markReasoning(group) {
+  if (!group || group.reasoned) return;
+  group.reasoned = true;
+  group.steps.prepend(element("p", "模型进入推理阶段。"));
+}
+
+function traceStatus(group, stage) {
+  if (!group) return;
+  group.summary.textContent = ["执行过程", stage || group.highlight, group.count ? `${group.count} 次工具调用` : ""].filter(Boolean).join(" · ");
+}
+
+function toolCaption(item) {
+  const args = item.arguments ?? {};
+  if (item.name === "transfer_to_agent") return `转交给 ${args.agent_name ?? "其他 Agent"}`;
+  if (item.name === "create_tasks" && Array.isArray(args.tasks)) {
+    const next = args.tasks.find(task => task.status === "in_progress") ?? args.tasks.find(task => task.status === "pending");
+    if (typeof next?.content === "string") return `计划 · ${compact(next.content)}`;
+  }
+  const label = toolLabels[item.name] ?? item.name;
+  const target = args.file_path ?? args.path ?? args.workspace_path ?? args.id;
+  return typeof target === "string" ? `${label} ${compact(target)}` : label;
+}
+
+function appendEvent(container, group, event, expanded = new Set(), active = null) {
+  if (event.author === "user") group = null;
   for (const item of event.content) {
+    if (item.name === "final_answer") continue;
     if (item.type === "message" && item.content) {
-      fragment.append(message(event.author, item.content, item.role));
+      container.append(message(event.author, item.content, item.role, event));
+      if (item.role === "user") group = traceGroup(container, event.id, expanded.has(event.id));
     } else if (item.type === "tool_call") {
-      const title = item.name === "transfer_to_agent"
-        ? `转交给 ${item.arguments?.agent_name ?? "其他 Agent"}`
-        : `${event.author} · ${item.name}`;
-      fragment.append(trace(title, JSON.stringify(item.arguments, null, 2)));
+      group ??= traceGroup(container, event.id, expanded.has(event.id));
+      const caption = toolCaption(item);
+      const detail = trace(`${caption} · ${event.author}`, JSON.stringify(item.arguments ?? {}, null, 2));
+      group.steps.append(detail);
+      group.calls.set(item.tool_call_id, { detail, caption });
+      group.highlight = caption;
+      group.count++;
+      traceStatus(group);
     } else if (item.type === "tool_result") {
-      if (item.name === "write_file") {
-        const receipt = element("p", item.content, item.status === "success" ? "file-result" : "file-result error");
-        fragment.append(receipt);
-        continue;
+      group ??= traceGroup(container, event.id, expanded.has(event.id));
+      const call = group.calls.get(item.tool_call_id);
+      const success = item.status === "success";
+      const caption = `${call?.caption ?? toolLabels[item.name] ?? item.name} · ${success ? "成功" : "失败"}`;
+      const output = compact(item.content ?? "", 12000);
+      if (call) {
+        call.detail.querySelector("summary").textContent = caption;
+        call.detail.append(element("pre", output));
+      } else {
+        group.steps.append(trace(caption, output));
       }
-      fragment.append(trace(`${item.name} · ${item.status === "success" ? "结果" : "失败"}`, item.content));
+      group.highlight = success && item.name === "reflection"
+        ? compact(output.replace(/^Reflection recorded(?: \(REPLAN NEEDED\))?:\s*/, "").split("\n")[0])
+        : caption;
+      traceStatus(group);
+      if (success && artifactTools.has(item.name)) {
+        const receipt = element("div", output, "file-result");
+        const directory = active?.artifact_directories[item.tool_call_id];
+        if (directory) {
+          const link = element("a", "打开所在目录");
+          link.href = "#";
+          link.title = directory;
+          link.addEventListener("click", event => {
+            event.preventDefault();
+            openDesktopLink("open_artifact_directory", { sessionId: active.id, toolCallId: item.tool_call_id });
+          });
+          receipt.append(element("br"), link);
+        }
+        container.append(receipt);
+      }
     }
   }
-  return fragment;
+  return group;
 }
 
 function renderHistory(active) {
+  const expanded = new Set(Array.from(ui.history.querySelectorAll(".workflow[open]"), node => node.dataset.turnId));
   const fragment = document.createDocumentFragment();
   let lastMessage;
+  let group = null;
+  const reasoned = new Set(active?.reasoned_turns ?? []);
+  const finish = current => {
+    if (current && !current.count && !current.steps.childElementCount) current.entry.remove();
+  };
   for (const event of active?.events ?? []) {
-    fragment.append(eventNodes(event));
+    if (event.author === "user") finish(group);
+    group = appendEvent(fragment, group, event, expanded, active);
+    if (event.author === "user" && reasoned.has(event.id)) {
+      markReasoning(group);
+      traceStatus(group, "已回复");
+    }
     for (const item of event.content) {
       if (item.type === "message" && item.content) lastMessage = item.content;
     }
   }
+  if (active?.pending.length) traceStatus(group, "等待工具审批");
+  else finish(group);
+  liveTrace = group?.entry.parentNode ? group : null;
   if (active?.output && active.output !== lastMessage) fragment.append(message("Agent", active.output));
+  if ((active?.verification_warning || active?.error) && active.verified_files?.length) {
+    fragment.append(element("p", "已确认落盘：" + active.verified_files.join("、"), "file-result"));
+  }
   ui.history.replaceChildren(fragment);
   ui.empty.hidden = ui.history.childElementCount > 0;
   ui["empty-title"].textContent = active ? "开始会话" : "选择工作区";
-  ui["empty-description"].textContent = snapshot?.config_error
-    ? `无法读取模型配置，请检查 ${snapshot.config_dir} 下的 .env 并重启应用。`
-    : snapshot && !snapshot.credentials_ready
-      ? `在 ${snapshot.config_dir} 的 .env 中配置 OPENAI_API_KEY 后重启应用。`
-      : active ? "在下方输入任务，Agent 会按需要调用工具或转交给专家。"
-      : "从左侧选择一个文件夹，开始与 Agent 对话。";
+  ui["empty-description"].textContent = active
+    ? "在下方输入任务，Agent 会按需要调用工具或转交给专家。"
+    : "从左侧选择一个文件夹，开始与 Agent 对话。";
+}
+
+function renderAttachments(active) {
+  ui["attachment-list"].replaceChildren();
+  for (const attachment of active?.attachments ?? []) {
+    const item = element("li", attachment.name);
+    const remove = element("button", "移除");
+    remove.type = "button";
+    remove.setAttribute("aria-label", "移除附件 " + attachment.name);
+    remove.addEventListener("click", () => run("remove_attachment", { path: attachment.path }, "正在移除附件…"));
+    item.append(remove);
+    ui["attachment-list"].append(item);
+  }
 }
 
 function renderApproval(active) {
   ui.approval.hidden = !active?.pending.length;
-  const writing = active?.pending.some(entry => entry.tool_call.name === "write_file");
-  ui["approval-title"].textContent = writing ? "确认写入工作区" : "工具调用审批";
-  ui["approval-description"].textContent = writing ? "文件尚未生成。确认内容和路径，选择「允许」后点击「提交审批」。" : "";
-  ui["approval-description"].hidden = !writing;
+  const writing = active?.pending.some(entry => artifactTools.has(entry.tool_call.name));
+  const host = active?.pending.some(entry => hostTools.has(entry.tool_call.name));
+  ui["approval-title"].textContent = host ? "确认本机操作" : writing ? "确认写入工作区" : "工具调用审批";
+  ui["approval-description"].textContent = host ? "核对以下本机操作。可分别允许或拒绝，提交后才会执行。"
+    : writing ? "文件尚未生成。确认内容和路径，选择「允许」后点击「提交审批」。" : "";
+  ui["approval-description"].hidden = !writing && !host;
   ui["approval-calls"].replaceChildren();
   (active?.pending ?? []).forEach((pending, index) => {
     const call = pending.tool_call;
     const entry = element("fieldset");
-    entry.append(element("legend", call.name === "write_file" ? "写入文件" : call.name), element("pre", pending.confirmation_message));
+    entry.append(element("legend", artifactTools.has(call.name) ? "写入文件" : toolLabels[call.name] ?? call.name), element("pre", pending.confirmation_message));
     for (const [value, caption] of [["deny", "拒绝"], ["allow", "允许"]]) {
       const label = element("label");
       const input = element("input");
@@ -185,12 +414,12 @@ function renderApproval(active) {
 }
 
 function renderSettings() {
+  writeSettings(snapshot?.features);
   const tools = snapshot?.active?.tools ?? [];
   ui["available-tools"].textContent = tools.length ? `当前可用：${tools.join("、")}` : "选择工作区后显示实际可用工具。";
   ui["sandbox-detail"].textContent = snapshot?.active?.code
-    ? "已连接。工作区文件须经审批导入，容器不会直接挂载整个工作区。"
-    : !snapshot?.features.code ? "当前已关闭。" : "尚未连接。请启动 Podman 和沙箱镜像，随后保存设置以重新连接。";
-  for (const feature of featureNames) ui[`feature-${feature}`].checked = Boolean(snapshot?.features[feature]);
+    ? "首次使用时启动已有的 Podman 虚拟机。文件导入后在独立目录处理，仅可撤回模式的沙箱使用临时目录。"
+    : !snapshot?.features.code ? "当前已关闭。" : "选择工作区后可使用。首次部署需要安装 Podman 并构建本地镜像。";
   ui["skills-directory"].textContent = snapshot?.skills_directory ?? "";
   ui["audio-detail"].textContent = snapshot?.audio_configured
     ? "启用后可在审批通过时把音频发给配置的模型。"
@@ -198,7 +427,9 @@ function renderSettings() {
 }
 
 function renderError() {
-  for (const [node, detail] of [[ui.error, failure || snapshot?.active?.error], [ui["settings-error"], failure]]) {
+  const active = snapshot?.active;
+  const details = [active?.error, active?.verification_warning, active?.source_warning].filter(Boolean).join(" ");
+  for (const [node, detail] of [[ui.error, failure || details], [ui["settings-error"], failure]]) {
     node.textContent = detail || "";
     node.hidden = !node.textContent;
   }
@@ -211,7 +442,9 @@ function render() {
   renderSessions(active);
   renderCapabilities(active);
   renderHistory(active);
+  renderAttachments(active);
   renderApproval(active);
+  renderSessionPreferences();
   resizeComposer(composerHeight);
   renderSettings();
   renderError();
@@ -220,32 +453,75 @@ function render() {
 }
 
 function removeLiveMessage() {
-  liveMessage?.remove();
+  if (!liveMessage) return;
+  clearTimeout(liveMessage.timer);
+  liveMessage.entry.remove();
   liveMessage = null;
+}
+
+function appendLiveText(agent, delta) {
+  if (!liveMessage) {
+    const entry = message(agent, "");
+    ui.history.append(entry);
+    liveMessage = { entry, body: entry.querySelector(".markdown"), source: "", timer: null };
+  }
+  const reply = liveMessage;
+  reply.source += delta;
+  if (reply.timer !== null) return;
+  reply.timer = setTimeout(() => {
+    reply.timer = null;
+    const chat = ui["chat-scroll"];
+    const follow = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
+    renderMarkdown(reply.body, reply.source);
+    if (follow) chat.scrollTop = chat.scrollHeight;
+  }, 65);
 }
 
 function liveUpdate(update) {
   if (!operation) return;
+  if (update.type === "undo") {
+    snapshot.active.undo = update.action;
+    undoNotice = "";
+    return;
+  }
+  if (update.type === "started") {
+    runningStream.turnId = update.turnId;
+    if (runningStream.editMessageId) {
+      const active = snapshot.active;
+      const position = active.events.findIndex(event => event.id === runningStream.editMessageId);
+      renderHistory({ ...active, events: active.events.slice(0, position), output: null,
+        error: null, verified_files: [], verification_warning: null, pending: [] });
+    }
+    updateControls();
+    return;
+  }
+  if (runningStream?.stopping) return;
   const chat = ui["chat-scroll"];
   const follow = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
-  if (update.type === "step") {
+  if (update.type === "step" || update.type === "reasoning") {
     removeLiveMessage();
-    liveStatus = `${update.agent} 正在处理任务…`;
+    liveStatus = `${update.agent} ${update.type === "reasoning" ? "正在推理" : "正在处理任务"}…`;
+    if (update.type === "reasoning") markReasoning(liveTrace);
+    if (liveTrace) traceStatus(liveTrace, liveStatus);
+  } else if (update.type === "retrying") {
+    removeLiveMessage();
+    liveStatus = `${update.agent} 正在重试模型回复…`;
+    if (liveTrace) traceStatus(liveTrace, liveStatus);
   } else if (update.type === "text") {
-    if (!liveMessage) {
-      liveMessage = message(update.agent, "");
-      ui.history.append(liveMessage);
-    }
-    liveMessage.querySelector("pre").append(document.createTextNode(update.delta));
+    appendLiveText(update.agent, update.delta);
     liveStatus = `${update.agent} 正在回复…`;
+    traceStatus(liveTrace, liveStatus);
+  } else if (update.type === "preparing_tool") {
+    liveStatus = `${update.agent} 正在准备工具参数…`;
+    traceStatus(liveTrace, liveStatus);
   } else if (update.type === "event") {
     const call = update.event.content.find(item => item.type === "tool_call");
     if (call || update.event.author !== "user") removeLiveMessage();
-    ui.history.append(eventNodes(update.event));
+    liveTrace = appendEvent(ui.history, liveTrace, update.event);
     if (call) {
-      liveStatus = call.name === "transfer_to_agent"
-        ? `正在转交给 ${call.arguments?.agent_name ?? "其他 Agent"}…`
-        : `正在处理工具 ${call.name}…`;
+      liveStatus = toolCaption(call) + "…";
+    } else if (update.event.content.some(item => item.type === "tool_result")) {
+      liveStatus = liveTrace?.highlight || operation;
     }
   }
   ui.empty.hidden = ui.history.childElementCount > 0;
@@ -254,9 +530,15 @@ function liveUpdate(update) {
 }
 
 async function run(command, args, label, streamed = false) {
-  if (!bridge || operation) return false;
+  if (!bridge || operation || undoBusy) return false;
+  let settle;
+  operationDone = new Promise(resolve => { settle = resolve; });
   operation = label;
-  if (streamed) lastFinished = null;
+  undoNotice = "";
+  if (streamed) {
+    lastFinished = null;
+    runningStream = { turnId: null, stopping: false, editMessageId: args.editMessageId };
+  }
   failure = "";
   renderError();
   updateControls();
@@ -268,7 +550,7 @@ async function run(command, args, label, streamed = false) {
       args.onUpdate = channel;
     }
     snapshot = await bridge.invoke(command, args);
-    if (streamed && snapshot.active && !snapshot.active.error && !snapshot.active.pending.length) {
+    if (streamed && snapshot.active && !snapshot.active.stopped && !snapshot.active.error && !snapshot.active.verification_warning && !snapshot.active.source_warning && !snapshot.active.pending.length) {
       lastFinished = snapshot.active.id;
     }
     render();
@@ -283,12 +565,17 @@ async function run(command, args, label, streamed = false) {
     removeLiveMessage();
     liveStatus = "";
     operation = "";
+    runningStream = null;
+    settle();
     updateControls();
   }
 }
 
 function focusComposer(reset = false) {
-  if (reset) ui.message.value = "";
+  if (reset) {
+    editDraft = null;
+    ui.message.value = "";
+  }
   updateControls();
   if (snapshot?.active?.pending.length) ui["approval-calls"].querySelector("input")?.focus();
   else ui.message.focus();
@@ -296,7 +583,9 @@ function focusComposer(reset = false) {
 
 ui["choose-workspace"].addEventListener("click", async () => {
   const previous = snapshot?.active?.id;
-  if (await run("choose_workspace", {}, "正在选择工作区…")) focusComposer(previous !== snapshot?.active?.id);
+  if (await run("choose_workspace", {}, "正在选择工作区…")) {
+    focusComposer(Boolean(previous && previous !== snapshot?.active?.id));
+  }
 });
 ui.sessions.addEventListener("click", async event => {
   const remove = event.target.closest("[data-delete-session-id]");
@@ -326,6 +615,53 @@ ui["confirm-delete"].addEventListener("click", async () => {
 ui["new-session"].addEventListener("click", async () => {
   if (await run("new_session", {}, "正在新建会话…")) focusComposer(true);
 });
+ui["undo-operation"].addEventListener("click", () => {
+  const active = snapshot?.active;
+  if (!active?.undo) {
+    undoNotice = "当前工作区暂无可撤回的文件操作。";
+    updateControls();
+    return;
+  }
+  undoTarget = { ...active.undo, workspace: active.workspace };
+  const action = { create: "移除新建文件", overwrite: "恢复覆盖前的文件", delete: "恢复删除的文件" }[undoTarget.kind];
+  const stopping = runningStream ? "确认后会先停止当前生成。" : "";
+  ui["undo-description"].textContent = `${action}「${undoTarget.path}」？${stopping}如果文件已被后续操作修改，撤回会停止。`;
+  ui["undo-dialog"].showModal();
+});
+ui["cancel-undo"].addEventListener("click", () => ui["undo-dialog"].close());
+ui["undo-dialog"].addEventListener("cancel", event => { if (undoBusy) event.preventDefault(); });
+ui["undo-dialog"].addEventListener("close", () => { undoTarget = null; });
+ui["confirm-undo"].addEventListener("click", async () => {
+  if (!undoTarget || undoBusy || !bridge) return;
+  const { id, path, workspace } = undoTarget;
+  const previous = operationDone;
+  undoBusy = true;
+  undoNotice = "";
+  failure = "";
+  updateControls();
+  try {
+    const updated = await bridge.invoke("undo_file_operation", { operationId: id, workspace });
+    await previous;
+    snapshot = updated;
+    lastFinished = null;
+    undoNotice = `已撤回文件操作 · ${path}`;
+    render();
+  } catch (error) {
+    await previous;
+    try {
+      snapshot = await bridge.invoke("snapshot");
+      render();
+    } catch {
+      // Keep the previous snapshot if it cannot be refreshed.
+    }
+    failure = String(error);
+    renderError();
+  } finally {
+    undoBusy = false;
+    ui["undo-dialog"].close();
+    updateControls();
+  }
+});
 ui["open-settings"].addEventListener("click", () => {
   renderSettings();
   ui["settings-error"].hidden = true;
@@ -336,7 +672,8 @@ ui.settings.addEventListener("cancel", event => { if (operation) event.preventDe
 ui["choose-skills"].addEventListener("click", async () => {
   const draft = readFeatures();
   await run("choose_skills_directory", {}, "正在更新技能目录…");
-  for (const feature of featureNames) ui[`feature-${feature}`].checked = draft[feature];
+  writeSettings(draft);
+  updateControls();
 });
 ui["settings-form"].addEventListener("submit", async event => {
   event.preventDefault();
@@ -346,11 +683,66 @@ function readFeatures() {
   return Object.fromEntries(featureNames.map(name => [name, ui[`feature-${name}`].checked]));
 }
 
+function writeSettings(features) {
+  for (const feature of featureNames) ui[`feature-${feature}`].checked = Boolean(features?.[feature]);
+}
+
+function renderSessionPreferences() {
+  const prefs = snapshot?.active?.preferences;
+  ui["permission-mode"].value = prefs?.permission ?? "workspace_approval";
+  ui["reasoning-level"].value = prefs?.reasoning ?? "default";
+  ui["reversible-only"].checked = !prefs?.allow_irreversible;
+  ui["permission-mode"].title = {
+    read_only: "可读取工作区并审批使用隔离沙箱。工作区写入和导出受限。",
+    workspace_approval: "工作区文件变更和隔离沙箱操作需要审批。",
+    full_access: "可直接操作工作区和隔离沙箱。本机命令另行授权并审批。",
+  }[ui["permission-mode"].value];
+}
+
+async function saveSessionPreferences(changes, confirmation = {}) {
+  const active = snapshot?.active;
+  if (!active) return;
+  const preferences = { ...active.preferences, ...changes };
+  await run("save_session_preferences", { sessionId: active.id, preferences, ...confirmation }, "正在保存会话设置…");
+  renderSessionPreferences();
+}
+
+ui["permission-mode"].addEventListener("change", () => {
+  const permission = ui["permission-mode"].value;
+  if (permission === "full_access" && snapshot?.active?.preferences.permission !== "full_access") {
+    renderSessionPreferences();
+    ui["full-access-dialog"].showModal();
+  } else {
+    saveSessionPreferences({ permission });
+  }
+});
+ui["reasoning-level"].addEventListener("change", () => {
+  saveSessionPreferences({ reasoning: ui["reasoning-level"].value });
+});
+ui["reversible-only"].addEventListener("change", () => {
+  if (ui["reversible-only"].checked) {
+    saveSessionPreferences({ allow_irreversible: false });
+  } else {
+    renderSessionPreferences();
+    ui["irreversible-dialog"].showModal();
+  }
+});
+ui["cancel-irreversible"].addEventListener("click", () => ui["irreversible-dialog"].close());
+ui["confirm-irreversible"].addEventListener("click", () => {
+  ui["irreversible-dialog"].close();
+  saveSessionPreferences({ allow_irreversible: true }, { confirmIrreversible: true });
+});
+ui["cancel-full-access"].addEventListener("click", () => ui["full-access-dialog"].close());
+ui["confirm-full-access"].addEventListener("click", () => {
+  ui["full-access-dialog"].close();
+  saveSessionPreferences({ permission: "full_access" }, { confirmFullAccess: true });
+});
+
 const resize = ui["composer-resize"];
 let drag = null;
 let composerHeight = 72;
 function resizeComposer(height) {
-  const maximum = Math.max(64, Math.min(420, window.innerHeight - (ui.approval.hidden ? 315 : 430)));
+  const maximum = Math.max(64, Math.min(420, window.innerHeight - 350));
   composerHeight = Math.min(maximum, Math.max(64, height));
   ui.message.style.height = `${composerHeight}px`;
   resize.setAttribute("aria-valuemax", String(maximum));
@@ -373,17 +765,71 @@ resize.addEventListener("keydown", event => {
 });
 window.addEventListener("resize", () => resizeComposer(composerHeight));
 
+async function openDesktopLink(command, args) {
+  if (!bridge) return;
+  try {
+    await bridge.invoke(command, args);
+  } catch (error) {
+    failure = String(error);
+    renderError();
+  }
+}
+
+document.addEventListener("click", event => {
+  const link = event.target.closest(".markdown a[data-web-url]");
+  if (!link) return;
+  event.preventDefault();
+  openDesktopLink("open_message_link", { url: link.dataset.webUrl });
+});
+
 ui.message.addEventListener("input", updateControls);
+ui["cancel-edit"].addEventListener("click", () => {
+  if (!editDraft) return;
+  ui.message.value = editDraft.previous;
+  editDraft = null;
+  focusComposer();
+});
+ui["stop-generation"].addEventListener("click", async () => {
+  const stream = runningStream;
+  if (!stream?.turnId || stream.stopping) return;
+  stream.stopping = true;
+  liveStatus = "正在停止生成…";
+  updateControls();
+  try {
+    await bridge.invoke("stop_turn", { turnId: stream.turnId });
+  } catch (error) {
+    if (runningStream !== stream) return;
+    stream.stopping = false;
+    failure = String(error);
+    liveStatus = "";
+    renderError();
+    updateControls();
+  }
+});
+ui["stop-pending"].addEventListener("click", async () => {
+  if (await run("cancel_pending_turn", { approvalId: snapshot.active.approval_id }, "正在停止本轮…")) {
+    const event = snapshot.active.events.findLast(event => event.author === "user");
+    ui.message.value = event?.content.find(item => item.type === "message" && item.role === "user")?.content ?? "";
+    focusComposer();
+  }
+});
+ui["retry-startup"].addEventListener("click", initialize);
+ui["choose-attachments"].addEventListener("click", async () => {
+  if (await run("choose_attachments", {}, "正在选择附件…")) focusComposer();
+});
 ui.message.addEventListener("keydown", event => {
-  if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !ui.send.disabled) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
-    ui.composer.requestSubmit();
+    if (!ui.send.disabled) ui.composer.requestSubmit();
   }
 });
 ui.composer.addEventListener("submit", async event => {
   event.preventDefault();
   if (ui.send.disabled) return;
-  if (await run("send_turn", { input: ui.message.value }, "Agent 正在处理任务…", true)) focusComposer(!snapshot.active?.error);
+  if (await run("send_turn", { input: ui.message.value, editMessageId: editDraft?.id }, "Agent 正在处理任务…", true)) {
+    editDraft = null;
+    focusComposer(!snapshot.active?.error && !snapshot.active?.stopped);
+  }
 });
 ui["approval-calls"].addEventListener("change", updateControls);
 ui["submit-decisions"].addEventListener("click", async () => {
@@ -394,9 +840,13 @@ ui["submit-decisions"].addEventListener("click", async () => {
   if (await run("confirm_turn", { approvalId: snapshot.active.approval_id, decisions }, "正在处理审批…", true)) focusComposer();
 });
 
-if (bridge) {
-  run("snapshot", {}, "正在初始化…");
-} else {
-  failure = "无法连接桌面端 Rust 后端。";
-  render();
+function initialize() {
+  if (bridge) {
+    run("snapshot", {}, "正在初始化…");
+  } else {
+    failure = "无法连接桌面端 Rust 后端。";
+    render();
+  }
 }
+
+initialize();

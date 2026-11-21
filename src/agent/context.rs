@@ -11,9 +11,27 @@ use crate::{
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TurnUpdate<'a> {
-    Step { agent: &'a str },
-    Text { agent: &'a str, delta: &'a str },
-    Event { event: &'a Event },
+    Step {
+        agent: &'a str,
+    },
+    Reasoning {
+        agent: &'a str,
+    },
+    PreparingTool {
+        agent: &'a str,
+    },
+    Retrying {
+        agent: &'a str,
+    },
+    #[serde(skip)]
+    FileWritePayload,
+    Text {
+        agent: &'a str,
+        delta: &'a str,
+    },
+    Event {
+        event: &'a Event,
+    },
 }
 
 type UpdateHandler = dyn Fn(TurnUpdate<'_>) + Send + Sync;

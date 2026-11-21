@@ -1,4 +1,4 @@
-use ai_agent::{
+use mika::{
     agent::{context::ExecutionContext, runtime::Agent},
     constant::DEEPSEEK_FLASH_4_1,
     multi_agent::{
@@ -35,7 +35,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let model = std::env::var("AGENT_MODEL").unwrap_or_else(|_| DEEPSEEK_FLASH_4_1.into());
     if chat {
-        return ai_agent::terminal::run(Vec::new()).await;
+        return mika::terminal::run(Vec::new()).await;
     }
     if delegate_workflow {
         let drafter = Agent::new(
@@ -72,9 +72,9 @@ async fn main() -> anyhow::Result<()> {
         let result = coordinator
             .run(Some(&input), &uuid::Uuid::new_v4().to_string(), None)
             .await?;
-        let delegated = result.context.session.events.iter().flat_map(|e| &e.content).any(|item| matches!(item, ai_agent::agent::ContentItem::ToolCall(call) if call.name == "writing_workflow"));
+        let delegated = result.context.session.events.iter().flat_map(|e| &e.content).any(|item| matches!(item, mika::agent::ContentItem::ToolCall(call) if call.name == "writing_workflow"));
         eprintln!("已调用写作工作流: {delegated}");
-        let successful = result.context.session.events.iter().flat_map(|e| &e.content).any(|item| matches!(item, ai_agent::agent::ContentItem::ToolResult { name, status: ai_agent::agent::ToolResultStatus::Success, .. } if name == "writing_workflow"));
+        let successful = result.context.session.events.iter().flat_map(|e| &e.content).any(|item| matches!(item, mika::agent::ContentItem::ToolResult { name, status: mika::agent::ToolResultStatus::Success, .. } if name == "writing_workflow"));
         eprintln!("写作工作流执行成功: {successful}");
         println!("{}", result.output.unwrap_or_default());
         return Ok(());
@@ -150,7 +150,7 @@ async fn main() -> anyhow::Result<()> {
         let result = coordinator
             .run(Some(&input), &uuid::Uuid::new_v4().to_string(), None)
             .await?;
-        let delegated = result.context.session.events.iter().flat_map(|e| &e.content).any(|item| matches!(item, ai_agent::agent::ContentItem::ToolCall(call) if call.name == "writing_specialist"));
+        let delegated = result.context.session.events.iter().flat_map(|e| &e.content).any(|item| matches!(item, mika::agent::ContentItem::ToolCall(call) if call.name == "writing_specialist"));
         eprintln!("已调用写作子 Agent: {delegated}");
         println!("{}", result.output.unwrap_or_default());
         return Ok(());

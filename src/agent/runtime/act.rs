@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use async_openai::types::chat::ChatCompletionMessageToolCalls;
+use async_openai::types::chat::{
+    ChatCompletionMessageToolCall, ChatCompletionMessageToolCalls, FunctionCall,
+};
 use serde_json::Value;
 
 use super::{Agent, FINAL_ANSWER};
@@ -12,6 +14,73 @@ use crate::agent::{
 };
 
 impl Agent {
+    pub(super) fn direct_tool_call(
+        &self,
+        context: &ExecutionContext,
+    ) -> Option<ChatCompletionMessageToolCalls> {
+        if context.session.events.last()?.author != "user" {
+            return None;
+        }
+        let mut matches = self.toolbox.values().filter_map(|tool| {
+            let arguments = tool.direct_arguments(context)?;
+            tool.check_context(context).ok()?;
+            Some((tool.name(), arguments))
+        });
+        let (name, arguments) = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some(ChatCompletionMessageToolCalls::Function(
+            ChatCompletionMessageToolCall {
+                id: format!("local_{}", uuid::Uuid::new_v4().simple()),
+                function: FunctionCall {
+                    name: name.into(),
+                    arguments: arguments.to_string(),
+                },
+            },
+        ))
+    }
+
+    pub(super) fn completed_tool_receipt(&self, context: &ExecutionContext) -> Option<String> {
+        let [
+            ContentItem::ToolResult {
+                name,
+                tool_call_id,
+                status,
+                content,
+            },
+        ] = context.session.events.last()?.content.as_slice()
+        else {
+            return None;
+        };
+        let tool = self.toolbox.get(name)?;
+        let arguments = context
+            .session
+            .events
+            .iter()
+            .rev()
+            .take_while(|event| event.author != "user")
+            .flat_map(|event| &event.content)
+            .find_map(|item| match item {
+                ContentItem::ToolCall(call)
+                    if call.name == *name && call.tool_call_id == *tool_call_id =>
+                {
+                    Some(&call.arguments)
+                }
+                _ => None,
+            })?;
+        match status {
+            ToolResultStatus::Success => tool.completion_receipt(arguments, context),
+            ToolResultStatus::Error
+                if tool_call_id.starts_with("local_")
+                    && tool.direct_arguments(context).as_ref() == Some(arguments) =>
+            {
+                Some(format!("未完成操作。{content}"))
+            }
+            ToolResultStatus::Error => None,
+        }
+    }
+
     pub(super) async fn process_confirmations(
         &self,
         context: &ExecutionContext,
@@ -167,19 +236,38 @@ impl Agent {
                 continue;
             }
 
-            if let Some(tool) = self.toolbox.get(function_name)
-                && tool.requires_confirmation()
-            {
-                tracing::info!("Tool call requires confirmation: {function_name}");
-                pending_tool_calls.push(PendingToolCall {
-                    confirmation_message: tool.get_confirmation_message(&arguments_value),
-                    tool_call: ToolCall {
+            if let Some(tool) = self.toolbox.get(function_name) {
+                if let Err(error) = tool.check_context(context) {
+                    result_items.push(ContentItem::ToolResult {
                         tool_call_id: function_call.id.clone(),
                         name: function_name.clone(),
-                        arguments: arguments_value.clone(),
-                    },
-                });
-                continue;
+                        status: ToolResultStatus::Error,
+                        content: error.to_string(),
+                    });
+                    continue;
+                }
+                if tool.requires_confirmation_for(&arguments_value) {
+                    tracing::info!("Tool call requires confirmation: {function_name}");
+                    match tool.prepare_confirmation(arguments_value, context).await {
+                        Ok((arguments, confirmation_message)) => {
+                            pending_tool_calls.push(PendingToolCall {
+                                confirmation_message,
+                                tool_call: ToolCall {
+                                    tool_call_id: function_call.id.clone(),
+                                    name: function_name.clone(),
+                                    arguments,
+                                },
+                            })
+                        }
+                        Err(error) => result_items.push(ContentItem::ToolResult {
+                            tool_call_id: function_call.id.clone(),
+                            name: function_name.clone(),
+                            status: ToolResultStatus::Error,
+                            content: error.to_string(),
+                        }),
+                    }
+                    continue;
+                }
             }
 
             let view = ToolCallView {
@@ -211,7 +299,13 @@ impl Agent {
                         }
                     },
                     None => {
-                        let msg = format!("Tool execution error: unknown tool {function_name}");
+                        let mut msg = format!(
+                            "Tool execution error: unknown tool {function_name} for current agent {}. Use the tools supplied in this request.",
+                            self.name
+                        );
+                        if !self.transfer_targets.is_empty() {
+                            msg.push_str(" If the action belongs to another agent, call transfer_to_agent first.");
+                        }
                         tracing::error!("{msg}");
                         (ToolResultStatus::Error, msg)
                     }

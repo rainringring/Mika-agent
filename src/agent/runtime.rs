@@ -6,7 +6,8 @@ mod structured;
 
 use self::{act::reject_mixed_final_answer, messages::strip_json_fence};
 use async_openai::types::chat::{
-    ChatCompletionTool, ChatCompletionTools, CreateChatCompletionRequestArgs, FunctionObjectArgs,
+    ChatCompletionMessageToolCalls, ChatCompletionTool, ChatCompletionTools,
+    CreateChatCompletionRequestArgs, FunctionObjectArgs,
 };
 use backon::{ExponentialBuilder, Retryable};
 
@@ -17,11 +18,28 @@ use crate::{
         context::TurnUpdate,
         llm_request::LlmRequest,
     },
-    llm::stream::{StreamedCompletion, stream_completion},
+    llm::stream::{
+        OutputLimitReached, StreamedCompletion, request_body, stream_completion, validate_finish,
+    },
     tool::final_answer::NAME as FINAL_ANSWER,
 };
 
 pub use super::model::{Agent, AgentResult, AgentStatus, StructuredAgentResult};
+
+#[derive(Debug)]
+pub struct StepLimitReached(pub u32);
+
+impl std::fmt::Display for StepLimitReached {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "Agent exceeded the maximum of {} steps without a final answer",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for StepLimitReached {}
 
 impl Agent {
     pub async fn run(
@@ -80,9 +98,11 @@ impl Agent {
 
         let final_answer = self.toolbox.get(FINAL_ANSWER);
 
-        let mut tool_definitions: Vec<ChatCompletionTools> = self
-            .toolbox
-            .values()
+        let mut tools: Vec<_> = self.toolbox.values().collect();
+        tools.sort_unstable_by(|left, right| left.name().cmp(right.name()));
+        let mut tool_definitions: Vec<ChatCompletionTools> = tools
+            .into_iter()
+            .filter(|tool| tool.check_context(&context).is_ok())
             .filter_map(|t| match t.definition() {
                 Ok(def) => Some(def),
                 Err(e) => {
@@ -110,6 +130,7 @@ impl Agent {
                 .build()? }));
         }
 
+        let mut output_tokens = self.max_output_tokens;
         loop {
             if context.state_mut().contains_key("pending_tool_calls")
                 && !context.state_mut().contains_key("tool_confirmations")
@@ -138,7 +159,7 @@ impl Agent {
                 });
             }
             context.notify(TurnUpdate::Step { agent: &self.name });
-            let llm_request = self.prepare_llm_request(&mut context).await?;
+            self.resolve_confirmations(&mut context).await?;
             if context.state_mut().contains_key("agent_transfer_to") {
                 return Ok(AgentResult {
                     output: None,
@@ -147,51 +168,108 @@ impl Agent {
                     pending_tool_calls: vec![],
                 });
             }
+            if final_answer.is_none()
+                && let Some(output) = self.completed_tool_receipt(&context)
+            {
+                context.add_event(Event::new(
+                    context.execution_id.clone(),
+                    self.name.clone(),
+                    vec![ContentItem::Message {
+                        role: "assistant".into(),
+                        content: output.clone(),
+                    }],
+                ));
+                return self.complete(context, output).await;
+            }
             if context.current_step >= self.max_steps {
                 self.session_manager.save(context.session.clone()).await?;
-                anyhow::bail!(
-                    "Agent exceeded the maximum of {} steps without a final answer",
-                    self.max_steps
-                );
+                return Err(StepLimitReached(self.max_steps).into());
             }
-            let messages = self.build_messages(&llm_request)?;
-
-            // 空 tools 数组有的服务端会拒绝，所以非空才设置
-            let mut args = CreateChatCompletionRequestArgs::default();
-            args.model(self.model.clone())
-                .messages(messages)
-                .max_tokens(self.max_output_tokens);
-            if !tool_definitions.is_empty() {
-                args.tools(tool_definitions.clone());
-            }
-            let request: async_openai::types::chat::CreateChatCompletionRequest = args.build()?;
-
             let StreamedCompletion {
                 content,
                 tool_calls,
                 usage,
-            } = if context.observer.is_some() {
-                stream_completion(client, request, |delta| {
-                    context.notify(TurnUpdate::Text {
-                        agent: &self.name,
-                        delta,
-                    });
-                })
-                .await?
-            } else {
-                let response = (|| async { client.chat().create(request.clone()).await })
-                    .retry(ExponentialBuilder::default().with_max_times(3))
-                    .await?;
-                let message = response
-                    .choices
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| anyhow::anyhow!("No choices in response"))?
-                    .message;
+                reasoning,
+            } = if let Some(call) = self.direct_tool_call(&context) {
                 StreamedCompletion {
-                    content: message.content,
-                    tool_calls: message.tool_calls.unwrap_or_default(),
-                    usage: response.usage,
+                    tool_calls: vec![call],
+                    ..StreamedCompletion::default()
+                }
+            } else {
+                let llm_request = self.prepare_llm_request(&mut context).await;
+                let messages = self.build_messages(&llm_request)?;
+
+                // 空 tools 数组有的服务端会拒绝，所以非空才设置
+                let mut args = CreateChatCompletionRequestArgs::default();
+                args.model(self.model.clone())
+                    .messages(messages)
+                    .max_tokens(output_tokens);
+                if !tool_definitions.is_empty() {
+                    args.tools(tool_definitions.clone());
+                }
+                let request: async_openai::types::chat::CreateChatCompletionRequest =
+                    args.build()?;
+                let request = request_body(
+                    request,
+                    context.observer.is_some(),
+                    self.reasoning_effort,
+                    context.session.state.get("tool_reasoning"),
+                )?;
+
+                if context.observer.is_some() {
+                    let completion = stream_completion(
+                        client,
+                        request,
+                        |delta| {
+                            context.notify(TurnUpdate::Text {
+                                agent: &self.name,
+                                delta,
+                            })
+                        },
+                        || context.notify(TurnUpdate::Reasoning { agent: &self.name }),
+                        || context.notify(TurnUpdate::PreparingTool { agent: &self.name }),
+                        || context.notify(TurnUpdate::FileWritePayload),
+                        || context.notify(TurnUpdate::Retrying { agent: &self.name }),
+                    )
+                    .await;
+                    match completion {
+                        Err(error)
+                            if error.is::<OutputLimitReached>()
+                                && self
+                                    .expanded_output_tokens
+                                    .is_some_and(|limit| limit > output_tokens) =>
+                        {
+                            context.notify(TurnUpdate::Retrying { agent: &self.name });
+                            output_tokens = self.expanded_output_tokens.unwrap();
+                            continue;
+                        }
+                        result => result?,
+                    }
+                } else {
+                    let raw: serde_json::Value =
+                        (|| async { client.chat().create_byot(&request).await })
+                            .retry(ExponentialBuilder::default().with_max_times(3))
+                            .await?;
+                    let reasoning = raw["choices"][0]["message"]["reasoning_content"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
+                    let response: async_openai::types::chat::CreateChatCompletionResponse =
+                        serde_json::from_value(raw)?;
+                    let choice = response
+                        .choices
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| anyhow::anyhow!("No choices in response"))?;
+                    let message = choice.message;
+                    let tool_calls = message.tool_calls.unwrap_or_default();
+                    validate_finish(choice.finish_reason, !tool_calls.is_empty())?;
+                    StreamedCompletion {
+                        content: message.content,
+                        tool_calls,
+                        usage: response.usage,
+                        reasoning,
+                    }
                 }
             };
             if let Some(usage) = usage {
@@ -203,6 +281,15 @@ impl Agent {
             }
 
             if !tool_calls.is_empty() {
+                if !reasoning.is_empty()
+                    && let Some(ChatCompletionMessageToolCalls::Function(call)) = tool_calls.first()
+                {
+                    let values = context
+                        .state_mut()
+                        .entry("tool_reasoning".into())
+                        .or_insert_with(|| serde_json::json!({}));
+                    values[&call.id] = serde_json::Value::String(reasoning);
+                }
                 self.record_tool_calls(&mut context, &tool_calls);
                 if final_answer.is_some() && reject_mixed_final_answer(&mut context, &tool_calls)? {
                     context.increment_step();
@@ -244,6 +331,7 @@ impl Agent {
             } else {
                 let content =
                     content.ok_or_else(|| anyhow::anyhow!("No content in final response"))?;
+                anyhow::ensure!(!content.trim().is_empty(), "模型返回了空回复");
                 let output = match final_answer {
                     Some(tool) => tool.execute(strip_json_fence(&content), &context).await?,
                     None => content.clone(),
@@ -282,10 +370,7 @@ impl Agent {
         })
     }
 
-    async fn prepare_llm_request(
-        &self,
-        context: &mut ExecutionContext,
-    ) -> anyhow::Result<LlmRequest> {
+    async fn resolve_confirmations(&self, context: &mut ExecutionContext) -> anyhow::Result<()> {
         if context.state_mut().contains_key("pending_tool_calls")
             && context.state_mut().contains_key("tool_confirmations")
         {
@@ -303,7 +388,10 @@ impl Agent {
                 ));
             }
         }
+        Ok(())
+    }
 
+    async fn prepare_llm_request(&self, context: &mut ExecutionContext) -> LlmRequest {
         let mut request = LlmRequest {
             instructions: Vec::new(),
             contents: context
@@ -318,7 +406,7 @@ impl Agent {
             cb.call(context, &mut request).await;
         }
 
-        Ok(request)
+        request
     }
 }
 

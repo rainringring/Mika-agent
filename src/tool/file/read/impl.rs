@@ -48,9 +48,6 @@ impl Tool for ReadFileTool {
         _context: &ExecutionContext,
     ) -> anyhow::Result<String> {
         let args: ReadFileArgs = serde_json::from_str(args_json)?;
-        match read(&args) {
-            Ok(content) => Ok(content),
-            Err(err) => Ok(format!("Err: {err}")),
-        }
+        read(&args)
     }
 }

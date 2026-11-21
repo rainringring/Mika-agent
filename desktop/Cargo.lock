@@ -30,58 +30,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ai-agent"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-openai",
- "async-trait",
- "backon",
- "base64 0.23.1",
- "calamine",
- "chrono",
- "csv",
- "dotenvy",
- "futures",
- "lopdf",
- "quick-xml",
- "reqwest",
- "rmcp",
- "rusqlite",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "tempfile",
- "termimad",
- "thiserror 2.0.21",
- "tiktoken-rs",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "urlencoding",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "ai-agent-desktop"
-version = "0.1.0"
-dependencies = [
- "ai-agent",
- "anyhow",
- "dotenvy",
- "rusqlite",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "alloc-no-stdlib"
 version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2751,6 +2699,66 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "mika"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-openai",
+ "async-trait",
+ "backon",
+ "base64 0.23.1",
+ "calamine",
+ "chrono",
+ "csv",
+ "dotenvy",
+ "futures",
+ "lopdf",
+ "quick-xml",
+ "regex",
+ "reqwest",
+ "rmcp",
+ "rusqlite",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "termimad",
+ "thiserror 2.0.21",
+ "tiktoken-rs",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "urlencoding",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "mika-desktop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.23.1",
+ "dotenvy",
+ "dunce",
+ "mika",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tempfile",
+ "tokio",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

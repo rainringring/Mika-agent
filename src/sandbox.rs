@@ -4,8 +4,8 @@ pub mod podman;
 pub mod runner;
 pub mod workspace;
 
-use serde::{Deserialize, Serialize};
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 pub use workspace::WorkspacePath;
 
 #[derive(Debug, thiserror::Error)]
@@ -40,7 +40,6 @@ pub struct ExecutionResult {
     pub value: Option<String>,
     #[serde(default)]
     pub error: Option<ExecutionError>,
-
 }
 
 impl ExecutionResult {
@@ -61,5 +60,8 @@ pub trait CodeExecutor: Send + Sync {
     async fn run_python(&self, code: &str) -> Result<ExecutionResult, SandboxError>;
     async fn run_bash(&self, command: &str) -> Result<CommandResult, SandboxError>;
     async fn write_file(&self, path: &WorkspacePath, bytes: &[u8]) -> Result<(), SandboxError>;
+    async fn read_artifact(&self, _: &WorkspacePath, _: u64) -> Result<Vec<u8>, SandboxError> {
+        Err(SandboxError::Protocol("此执行器不支持导出文件".into()))
+    }
     async fn shutdown(&self) -> Result<(), SandboxError>;
 }

@@ -43,6 +43,9 @@ impl ContextOptimizer {
 #[async_trait::async_trait]
 impl BeforeLlmCallback for ContextOptimizer {
     async fn call(&self, context: &mut ExecutionContext, request: &mut LlmRequest) {
+        if self.enable_compaction {
+            compaction::omit_completed_writes(request);
+        }
         let before = count_tokens(&self.model, request);
         if before < self.token_threshold {
             return;
@@ -154,6 +157,55 @@ mod tests {
         session::model::Session,
     };
 
+    #[test]
+    fn older_search_results_keep_sources_and_failed_reads_keep_errors() {
+        let call = |name: &str, id: &str, arguments| {
+            ContentItem::ToolCall(ToolCall {
+                name: name.into(),
+                tool_call_id: id.into(),
+                arguments,
+            })
+        };
+        let result = |name: &str, id: &str, status, content| ContentItem::ToolResult {
+            name: name.into(),
+            tool_call_id: id.into(),
+            status,
+            content,
+        };
+        let search = serde_json::json!({"results":[{"url":"https://example.org/reference","title":"Reference","content":"文档内容".repeat(700)}]}).to_string();
+        let failed = "Permission denied ".repeat(300);
+        let mut request = LlmRequest {
+            instructions: vec![],
+            contents: vec![
+                call(
+                    "web_search",
+                    "lookup",
+                    serde_json::json!({"query":"reference"}),
+                ),
+                result(
+                    "web_search",
+                    "lookup",
+                    ToolResultStatus::Success,
+                    search.clone(),
+                ),
+                call(
+                    "read_file",
+                    "read",
+                    serde_json::json!({"file_path":"outside.txt"}),
+                ),
+                result("read_file", "read", ToolResultStatus::Error, failed.clone()),
+            ],
+        };
+        Compaction { keep_recent: 0 }.apply(&mut request);
+        assert!(
+            matches!(&request.contents[1], ContentItem::ToolResult {content, ..}
+            if content.contains("https://example.org/reference") && content.contains("Reference") && content.len() < search.len()/4)
+        );
+        assert!(
+            matches!(&request.contents[3], ContentItem::ToolResult {content, ..} if content == &failed)
+        );
+    }
+
     #[tokio::test]
     async fn optimizer_compacts_only_the_model_request() {
         let mut context = ExecutionContext::new(Session::new("compact".into(), None));
@@ -190,5 +242,45 @@ mod tests {
         assert!(count_tokens(&optimizer.model, &request) < before);
         assert!(matches!(&context.session.events[0].content[0],
             ContentItem::ToolCall(call) if call.arguments["content"].as_str() == Some(source.as_str())));
+    }
+
+    #[tokio::test]
+    async fn large_write_is_compacted_only_after_a_successful_receipt() {
+        let source = "test html content".repeat(200);
+        let call = |id: &str| {
+            ContentItem::ToolCall(ToolCall {
+                tool_call_id: id.into(),
+                name: "write_file".into(),
+                arguments: serde_json::json!({"file_path":"example.html","content":source}),
+            })
+        };
+        let receipt = |id: &str, status| ContentItem::ToolResult {
+            tool_call_id: id.into(),
+            name: "write_file".into(),
+            status,
+            content: "receipt".into(),
+        };
+        let mut request = LlmRequest {
+            instructions: Vec::new(),
+            contents: vec![
+                call("complete"),
+                receipt("complete", ToolResultStatus::Success),
+                call("failed"),
+                receipt("failed", ToolResultStatus::Error),
+                call("pending"),
+            ],
+        };
+        let mut context = ExecutionContext::new(Session::new("test".into(), None));
+        ContextOptimizer::new("test")
+            .call(&mut context, &mut request)
+            .await;
+        for (index, id) in [(0, "complete"), (2, "failed"), (4, "pending")] {
+            let ContentItem::ToolCall(call) = &request.contents[index] else {
+                panic!("expected the original tool call");
+            };
+            assert_eq!(call.tool_call_id, id);
+            assert_eq!(call.arguments["file_path"], "example.html");
+            assert_eq!(call.arguments["content"] == source, id != "complete");
+        }
     }
 }

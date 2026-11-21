@@ -1,33 +1,40 @@
+pub(crate) mod chat;
+pub(crate) mod preferences;
+pub(crate) mod sessions;
+pub(crate) mod workspace;
+
+use crate::{
+    host_shell::{HostPowerShell, OpenDesktopApp, OpenWeChat},
+    storage::{Conversation, SessionPreferences, SessionSummary, Settings, Store, show_user_text},
+};
+use mika::{
+    agent::{confirmation::PendingToolCall, event::Event},
+    application::{
+        DesktopFeatures, DesktopProfile, Team, UndoAction, Workspace, supports_reasoning_levels,
+    },
+    tool::Tool,
+};
+use serde::Serialize;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    time::Duration,
+    sync::Mutex as SyncMutex,
 };
-
-use ai_agent::{
-    agent::{
-        confirmation::{PendingToolCall, ToolConfirmation},
-        context::TurnObserver,
-        event::{ContentItem, Event},
-        runtime::AgentStatus,
-    },
-    application::{DesktopFeatures, DesktopProfile, Team, Workspace},
-};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use tauri::{State, UserAttentionType, WebviewWindow, ipc::Channel};
-use tauri_plugin_dialog::DialogExt;
+use tauri::State;
 use tokio::sync::{Mutex, MutexGuard, oneshot};
-
-use crate::storage::{Conversation, SessionSummary, Settings, Store};
-
-const TURN_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub struct Desktop {
     config_dir: PathBuf,
     config_error: bool,
     store: Store,
     state: Mutex<AppState>,
+    running_turn: SyncMutex<Option<RunningTurn>>,
+}
+
+struct RunningTurn {
+    id: String,
+    workspace: PathBuf,
+    stop: oneshot::Sender<()>,
 }
 
 #[derive(Default)]
@@ -39,8 +46,17 @@ struct AppState {
 
 struct Active {
     workspace: PathBuf,
+    preferences: SessionPreferences,
+    file_scope: Option<Workspace>,
     team: Option<Team>,
     conversation: Conversation,
+    attachments: Vec<Attachment>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Attachment {
+    name: String,
+    path: String,
 }
 
 impl Desktop {
@@ -54,6 +70,7 @@ impl Desktop {
                 settings,
                 ..AppState::default()
             }),
+            running_turn: SyncMutex::new(None),
         })
     }
 
@@ -61,6 +78,10 @@ impl Desktop {
         self.state
             .try_lock()
             .map_err(|_| "当前操作正在执行，请稍候。".into())
+    }
+
+    fn credentials_ready(&self) -> bool {
+        !self.config_error && has_env("OPENAI_API_KEY")
     }
 
     fn skills_directory(&self, settings: &Settings) -> PathBuf {
@@ -86,11 +107,20 @@ impl Desktop {
     ) -> Result<Active, String> {
         uuid::Uuid::parse_str(&conversation.session.session_id).map_err(|_| "会话 ID 无效。")?;
         conversation.refresh_approval();
+        let preferences = conversation.effective_preferences(settings.features);
+        let features = DesktopFeatures {
+            permission: preferences.permission,
+            reasoning: preferences.reasoning,
+            ..settings.features
+        };
+        let mut file_scope = None;
         let team = if let Ok(scope) = self.scope(&workspace) {
             let private_directory = self
                 .store
                 .workspace_directory(&workspace)
                 .map_err(storage_error)?;
+            let scope = scope.with_undo(&private_directory);
+            file_scope = Some(scope.clone());
             let mut skills_directory = self.skills_directory(settings);
             if !self.allowed_skills_directory(&skills_directory) {
                 // A skills directory must not grant the sandbox access to application secrets.
@@ -102,7 +132,17 @@ impl Desktop {
                     private_directory: &private_directory,
                     session_id: &conversation.session.session_id,
                     skills_directory: &skills_directory,
-                    features: settings.features,
+                    features,
+                    reversible_only: !preferences.allow_irreversible,
+                    browser_tool: Some(Box::new(crate::browser::OpenBrowser)),
+                    host_tools: [
+                        Box::new(HostPowerShell(workspace.clone())) as Box<dyn Tool>,
+                        Box::new(OpenWeChat(workspace.clone())),
+                        Box::new(OpenDesktopApp(workspace.clone())),
+                    ]
+                    .into_iter()
+                    .map(|tool| (tool.name().to_owned(), tool))
+                    .collect(),
                 },
             )
             .await
@@ -120,8 +160,11 @@ impl Desktop {
         };
         Ok(Active {
             workspace,
+            preferences,
+            file_scope,
             team,
             conversation,
+            attachments: Vec::new(),
         })
     }
 
@@ -146,8 +189,12 @@ impl Desktop {
         Ok(Snapshot {
             config_dir: self.config_dir.display().to_string(),
             config_error: self.config_error,
-            credentials_ready: !self.config_error && has_env("OPENAI_API_KEY"),
+            credentials_ready: self.credentials_ready(),
             audio_configured: has_env("AUDIO_MODEL"),
+            reasoning_supported: supports_reasoning_levels(
+                &std::env::var("AGENT_MODEL")
+                    .unwrap_or_else(|_| mika::constant::DEEPSEEK_FLASH_4_1.into()),
+            ),
             features: state.settings.features,
             skills_directory: self.skills_directory(&state.settings).display().to_string(),
             sessions: self.store.list().map_err(storage_error)?,
@@ -156,6 +203,7 @@ impl Desktop {
                 let conversation = &active.conversation;
                 ActiveView {
                     id: conversation.session.session_id.clone(),
+                    preferences: active.preferences,
                     workspace: active.workspace.display().to_string(),
                     model: team.map(|team| team.model.clone()),
                     can_run: team.is_some(),
@@ -178,15 +226,76 @@ impl Desktop {
                             tools
                         })
                         .unwrap_or_default(),
-                    events: conversation.session.events.clone(),
+                    events: conversation
+                        .session
+                        .events
+                        .iter()
+                        .cloned()
+                        .map(|mut event| {
+                            let original =
+                                conversation.user_text.get(&event.id).map(String::as_str);
+                            show_user_text(&mut event, original);
+                            event
+                        })
+                        .collect(),
                     output: conversation.output.clone(),
+                    stopped: conversation.stopped,
                     pending: if team.is_some() {
                         conversation.pending.clone()
                     } else {
                         Vec::new()
                     },
                     approval_id: conversation.approval_id.clone(),
-                    error: conversation.error.clone(),
+                    error: conversation.error.as_ref().map(|error| {
+                        error
+                            .replace("请新建会话后重试。", "可以在本会话继续。")
+                            .replace(
+                                "请核对操作结果后新建会话。",
+                                "请核对操作结果后在本会话继续。",
+                            )
+                    }),
+                    verification_warning: conversation.verification_warning.clone(),
+                    verified_files: active.file_scope.as_ref().map_or_else(Vec::new, |scope| {
+                        conversation
+                            .verified_files
+                            .iter()
+                            .filter(|path| scope.has_output_file(path))
+                            .cloned()
+                            .collect()
+                    }),
+                    artifact_directories: active.file_scope.as_ref().map_or_else(
+                        HashMap::new,
+                        |scope| {
+                            crate::verification::successful_writes(
+                                conversation
+                                    .session
+                                    .events
+                                    .iter()
+                                    .flat_map(|event| &event.content),
+                            )
+                            .filter_map(|(id, path)| {
+                                let directory = scope.output_directory(path).ok()?;
+                                Some((
+                                    id.to_owned(),
+                                    dunce::simplified(&directory).display().to_string(),
+                                ))
+                            })
+                            .collect()
+                        },
+                    ),
+                    source_warning: conversation.source_warning.clone(),
+                    reasoned_turns: conversation.reasoned_turns.clone(),
+                    attachments: active.attachments.clone(),
+                    undo: active
+                        .file_scope
+                        .as_ref()
+                        .and_then(|scope| match scope.latest_undo() {
+                            Ok(action) => action,
+                            Err(error) => {
+                                eprintln!("Unable to read workspace undo record: {error:#}");
+                                None
+                            }
+                        }),
                 }
             }),
         })
@@ -199,6 +308,7 @@ pub struct Snapshot {
     config_error: bool,
     credentials_ready: bool,
     audio_configured: bool,
+    reasoning_supported: bool,
     features: DesktopFeatures,
     skills_directory: String,
     sessions: Vec<SessionSummary>,
@@ -208,6 +318,7 @@ pub struct Snapshot {
 #[derive(Serialize)]
 struct ActiveView {
     id: String,
+    preferences: SessionPreferences,
     workspace: String,
     model: Option<String>,
     can_run: bool,
@@ -219,9 +330,17 @@ struct ActiveView {
     tools: Vec<String>,
     events: Vec<Event>,
     output: Option<String>,
+    stopped: bool,
     pending: Vec<PendingToolCall>,
     approval_id: Option<String>,
     error: Option<String>,
+    verification_warning: Option<String>,
+    verified_files: Vec<String>,
+    artifact_directories: HashMap<String, String>,
+    source_warning: Option<String>,
+    reasoned_turns: Vec<String>,
+    attachments: Vec<Attachment>,
+    undo: Option<UndoAction>,
 }
 
 #[tauri::command]
@@ -241,340 +360,6 @@ pub async fn snapshot(desktop: State<'_, Desktop>) -> Result<Snapshot, String> {
     desktop.view(&state)
 }
 
-#[tauri::command]
-pub async fn choose_workspace(
-    window: WebviewWindow,
-    desktop: State<'_, Desktop>,
-) -> Result<Snapshot, String> {
-    let mut state = desktop.lock()?;
-    if let Some(path) = pick_folder(&window, "选择工作区文件夹").await? {
-        desktop.scope(&path).map_err(|error| error.to_string())?;
-        if !state
-            .active
-            .as_ref()
-            .is_some_and(|active| active.workspace == path && active.team.is_some())
-        {
-            let conversation = desktop
-                .store
-                .latest(&path)
-                .map_err(storage_error)?
-                .unwrap_or_default();
-            activate(&desktop, &mut state, path, conversation).await?;
-        }
-    }
-    desktop.view(&state)
-}
-
-#[tauri::command]
-pub async fn open_session(desktop: State<'_, Desktop>, id: String) -> Result<Snapshot, String> {
-    let mut state = desktop.lock()?;
-    if !state
-        .active
-        .as_ref()
-        .is_some_and(|active| active.conversation.session.session_id == id)
-    {
-        let (path, conversation) = desktop
-            .store
-            .get(&id)
-            .map_err(storage_error)?
-            .ok_or("找不到这个会话。")?;
-        activate(&desktop, &mut state, path, conversation).await?;
-    }
-    desktop.view(&state)
-}
-
-#[tauri::command]
-pub async fn new_session(desktop: State<'_, Desktop>) -> Result<Snapshot, String> {
-    let mut state = desktop.lock()?;
-    let path = state
-        .active
-        .as_ref()
-        .filter(|active| active.team.is_some())
-        .ok_or("请先选择可用的工作区。")?
-        .workspace
-        .clone();
-    activate(&desktop, &mut state, path, Conversation::default()).await?;
-    desktop.view(&state)
-}
-
-#[tauri::command]
-pub async fn delete_session(desktop: State<'_, Desktop>, id: String) -> Result<Snapshot, String> {
-    uuid::Uuid::parse_str(&id).map_err(|_| "会话 ID 无效。")?;
-    let mut state = desktop.lock()?;
-    let replacement = if let Some(active) = state.active.as_ref()
-        && active.conversation.session.session_id == id
-    {
-        Some(
-            desktop
-                .open(
-                    &state.settings,
-                    active.workspace.clone(),
-                    Conversation::default(),
-                )
-                .await?,
-        )
-    } else {
-        None
-    };
-    desktop.store.delete(&id).map_err(storage_error)?;
-    if let Some(active) = replacement {
-        state.active = Some(active);
-    }
-    desktop.view(&state)
-}
-
-async fn activate(
-    desktop: &Desktop,
-    state: &mut AppState,
-    path: PathBuf,
-    conversation: Conversation,
-) -> Result<(), String> {
-    let active = desktop
-        .open(&state.settings, path.clone(), conversation)
-        .await?;
-    let mut settings = state.settings.clone();
-    settings.last_workspace = Some(path);
-    desktop
-        .store
-        .save_settings(&settings)
-        .map_err(storage_error)?;
-    state.settings = settings;
-    state.active = Some(active);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn save_features(
-    desktop: State<'_, Desktop>,
-    features: DesktopFeatures,
-) -> Result<Snapshot, String> {
-    let mut state = desktop.lock()?;
-    let mut settings = state.settings.clone();
-    settings.features = features;
-    apply_settings(&desktop, &mut state, settings).await?;
-    desktop.view(&state)
-}
-
-#[tauri::command]
-pub async fn choose_skills_directory(
-    window: WebviewWindow,
-    desktop: State<'_, Desktop>,
-) -> Result<Snapshot, String> {
-    let mut state = desktop.lock()?;
-    if let Some(path) = pick_folder(&window, "选择技能文件夹").await? {
-        let resolved = path.canonicalize().map_err(|_| "无法打开所选技能目录。")?;
-        if !resolved.is_dir() || !desktop.allowed_skills_directory(&resolved) {
-            return Err("请选择专门存放技能的文件夹。".into());
-        }
-        let mut settings = state.settings.clone();
-        settings.skills_directory = Some(path);
-        apply_settings(&desktop, &mut state, settings).await?;
-    }
-    desktop.view(&state)
-}
-
-async fn apply_settings(
-    desktop: &Desktop,
-    state: &mut AppState,
-    settings: Settings,
-) -> Result<(), String> {
-    let active = match &state.active {
-        Some(active) => Some(
-            desktop
-                .open(
-                    &settings,
-                    active.workspace.clone(),
-                    active.conversation.clone(),
-                )
-                .await?,
-        ),
-        None => None,
-    };
-    desktop
-        .store
-        .save_settings(&settings)
-        .map_err(storage_error)?;
-    state.settings = settings;
-    state.active = active;
-    Ok(())
-}
-
-async fn pick_folder(window: &WebviewWindow, title: &str) -> Result<Option<PathBuf>, String> {
-    let (sender, receiver) = oneshot::channel();
-    window
-        .dialog()
-        .file()
-        .set_parent(window)
-        .set_title(title)
-        .pick_folder(move |selected| {
-            let _ = sender.send(selected);
-        });
-    receiver
-        .await
-        .map_err(|_| "无法打开系统文件夹选择器。")?
-        .map(|selected| {
-            selected
-                .into_path()
-                .map_err(|_| "请选择 Windows 文件夹。".into())
-        })
-        .transpose()
-}
-
-#[tauri::command]
-pub async fn send_turn(
-    desktop: State<'_, Desktop>,
-    window: WebviewWindow,
-    input: String,
-    on_update: Channel<Value>,
-) -> Result<Snapshot, String> {
-    let input = input.trim();
-    if input.is_empty() || input.chars().count() > 24_000 {
-        return Err("请输入 1 至 24,000 个字符。".into());
-    }
-    if desktop.config_error || !has_env("OPENAI_API_KEY") {
-        return Err("请先配置模型 API 密钥。".into());
-    }
-    let mut state = desktop.lock()?;
-    let active = state.active.as_mut().ok_or("请先选择工作区。")?;
-    if active.conversation.approval_id.is_some() || active.conversation.error.is_some() {
-        return Err("请先处理审批或新建会话。".into());
-    }
-    run(&desktop.store, active, Some(input), None, on_update).await?;
-    notify_turn_end(&window, &active.conversation);
-    desktop.view(&state)
-}
-
-#[derive(Deserialize)]
-pub struct Decision {
-    tool_call_id: String,
-    approved: bool,
-}
-
-#[tauri::command]
-pub async fn confirm_turn(
-    desktop: State<'_, Desktop>,
-    window: WebviewWindow,
-    approval_id: String,
-    decisions: Vec<Decision>,
-    on_update: Channel<Value>,
-) -> Result<Snapshot, String> {
-    let mut state = desktop.lock()?;
-    let active = state.active.as_mut().ok_or("请先选择工作区。")?;
-    if active.conversation.approval_id.as_deref() != Some(&approval_id) {
-        return Err("这批审批已失效。".into());
-    }
-    let confirmations = validate_decisions(&active.conversation.pending, decisions)?;
-    run(&desktop.store, active, None, Some(confirmations), on_update).await?;
-    notify_turn_end(&window, &active.conversation);
-    desktop.view(&state)
-}
-
-fn validate_decisions(
-    pending: &[PendingToolCall],
-    decisions: Vec<Decision>,
-) -> Result<Vec<ToolConfirmation>, String> {
-    let invalid = "审批条目与本轮请求不匹配。";
-    if pending.is_empty() || decisions.len() != pending.len() {
-        return Err("请为本轮每个待确认工具选择允许或拒绝。".into());
-    }
-    let mut choices: HashMap<_, _> = decisions
-        .into_iter()
-        .map(|decision| (decision.tool_call_id, decision.approved))
-        .collect();
-    pending
-        .iter()
-        .map(|call| {
-            let tool_call_id = call.tool_call.tool_call_id.clone();
-            let approved = choices.remove(&tool_call_id).ok_or(invalid)?;
-            Ok(ToolConfirmation {
-                tool_call_id,
-                approved,
-                reason: (!approved).then(|| "用户在桌面端拒绝了此工具。".into()),
-                modified_arguments: None,
-            })
-        })
-        .collect()
-}
-
-async fn run(
-    store: &Store,
-    active: &mut Active,
-    input: Option<&str>,
-    confirmations: Option<Vec<ToolConfirmation>>,
-    on_update: Channel<Value>,
-) -> Result<(), String> {
-    let team = active.team.as_ref().ok_or("此会话的工作区不可用。")?;
-    let mut interrupted = active.conversation.clone();
-    if let Some(input) = input {
-        interrupted.session.events.push(Event::new(
-            "interrupted",
-            "user",
-            vec![ContentItem::Message {
-                role: "user".into(),
-                content: input.into(),
-            }],
-        ));
-    }
-    let resuming = confirmations.is_some();
-    let next = if resuming {
-        "已提交的审批无法重试。请核对操作结果后新建会话。"
-    } else {
-        "请新建会话后重试。"
-    };
-    interrupted.fail(format!("上次任务未正常结束。{next}"));
-    store
-        .begin(&active.workspace, &active.conversation, &interrupted)
-        .map_err(storage_error)?;
-
-    let observer = TurnObserver::new(move |update| {
-        if let Ok(data) = serde_json::to_value(update) {
-            let _ = on_update.send(data);
-        }
-    });
-    let operation = team.runner.run_observed(
-        &active.conversation.session.session_id,
-        input,
-        confirmations,
-        Some(observer),
-    );
-    let mut conversation = match tokio::time::timeout(TURN_TIMEOUT, operation).await {
-        Ok(Ok(result)) => Conversation {
-            session: result.context.session,
-            output: result.output,
-            pending: if result.status == AgentStatus::PendingConfirmation {
-                result.pending_tool_calls
-            } else {
-                Vec::new()
-            },
-            error: None,
-            approval_id: None,
-        },
-        outcome => {
-            let error = if let Ok(Err(error)) = outcome {
-                eprintln!("Agent workflow failed: {error:#}");
-                "任务执行失败，请检查模型和工具服务配置。"
-            } else {
-                "任务超过等待时间。"
-            };
-            interrupted.fail(format!("{error}{next}"));
-            interrupted.clone()
-        }
-    };
-    if let Err(error) = store.finish(&conversation) {
-        eprintln!("Failed to save turn: {error:#}");
-        conversation.fail(format!("任务历史保存失败。{next}"));
-    }
-    conversation.refresh_approval();
-    active.conversation = conversation;
-    Ok(())
-}
-
-fn notify_turn_end(window: &WebviewWindow, conversation: &Conversation) {
-    if conversation.pending.is_empty() && matches!(window.is_focused(), Ok(false)) {
-        let _ = window.request_user_attention(Some(UserAttentionType::Informational));
-    }
-}
-
 fn storage_error(error: anyhow::Error) -> String {
     eprintln!("Desktop storage error: {error:#}");
     "无法读写本地会话或设置，或者此会话已在另一个窗口中更新。".into()
@@ -582,41 +367,4 @@ fn storage_error(error: anyhow::Error) -> String {
 
 fn has_env(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| !value.trim().is_empty())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ai_agent::agent::event::ToolCall;
-
-    #[test]
-    fn approval_requires_one_decision_for_each_current_call() {
-        let pending = ["first", "second"].map(|id| PendingToolCall {
-            confirmation_message: "approve?".into(),
-            tool_call: ToolCall {
-                tool_call_id: id.into(),
-                name: "delete_files".into(),
-                arguments: Value::Null,
-            },
-        });
-        let decision = |id: &str, approved| Decision {
-            tool_call_id: id.into(),
-            approved,
-        };
-        assert!(validate_decisions(&pending, vec![decision("first", true)]).is_err());
-        assert!(
-            validate_decisions(
-                &pending,
-                vec![decision("first", true), decision("first", true)]
-            )
-            .is_err()
-        );
-        let accepted = validate_decisions(
-            &pending,
-            vec![decision("second", false), decision("first", true)],
-        )
-        .unwrap();
-        assert!(accepted[0].approved);
-        assert!(!accepted[1].approved);
-    }
 }

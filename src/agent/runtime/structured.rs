@@ -62,6 +62,7 @@ impl Agent {
         let mut tool_definitions: Vec<ChatCompletionTools> = self
             .toolbox
             .values()
+            .filter(|tool| tool.check_context(&context).is_ok())
             .filter(|tool| tool.name() != FINAL_ANSWER)
             .filter_map(|t| match t.definition() {
                 Ok(def) => Some(def),
@@ -91,7 +92,7 @@ impl Agent {
                     pending_tool_calls,
                 });
             }
-            let llm_request = self.prepare_llm_request(&mut context).await?;
+            self.resolve_confirmations(&mut context).await?;
             if context.current_step >= self.max_steps {
                 self.session_manager.save(context.session.clone()).await?;
                 anyhow::bail!(
@@ -99,6 +100,7 @@ impl Agent {
                     self.max_steps
                 );
             }
+            let llm_request = self.prepare_llm_request(&mut context).await;
             let messages = self.build_messages(&llm_request)?;
 
             let request = CreateChatCompletionRequestArgs::default()

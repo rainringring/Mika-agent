@@ -44,7 +44,12 @@ pub fn discover_skills(skills_path: &Path) -> Vec<SkillInfo> {
     let Ok(entries) = std::fs::read_dir(skills_path) else {
         return vec![];
     };
-    let mut skills: Vec<SkillInfo> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).filter_map(|p| load_skill(&p)).collect();
+    let mut skills: Vec<SkillInfo> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .filter_map(|p| load_skill(&p))
+        .collect();
     skills.sort_by(|a, b| a.name.cmp(&b.name));
     skills
 }
@@ -62,7 +67,13 @@ pub fn generate_skills_prompt(skills: &[SkillInfo], sandbox_path: &str) -> Strin
     ];
     for s in skills {
         if let Some(dir) = s.path.file_name().and_then(|name| name.to_str()) {
-            lines.push(format!("- **{}**: {} (file: {}/{}/SKILL.md)", s.name, s.description, sandbox_path.trim_end_matches('/'), dir));
+            lines.push(format!(
+                "- **{}**: {} (file: {}/{}/SKILL.md)",
+                s.name,
+                s.description,
+                sandbox_path.trim_end_matches('/'),
+                dir
+            ));
         }
     }
     lines.push(String::new());
@@ -78,7 +89,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("actual-folder");
         std::fs::create_dir(&folder).unwrap();
-        std::fs::write(folder.join("SKILL.md"), "---\nname: display-name\ndescription: Do useful work: safely\n---\n# Instructions\n").unwrap();
+        std::fs::write(
+            folder.join("SKILL.md"),
+            "---\nname: display-name\ndescription: Do useful work: safely\n---\n# Instructions\n",
+        )
+        .unwrap();
         let skills = discover_skills(root.path());
         assert_eq!(skills.len(), 1);
         let prompt = generate_skills_prompt(&skills, "/skills");

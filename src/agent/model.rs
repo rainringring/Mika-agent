@@ -42,6 +42,8 @@ pub struct Agent {
     pub(super) toolbox: Arc<ToolBox>,
     pub(super) max_steps: u32,
     pub(super) max_output_tokens: u32,
+    pub(super) expanded_output_tokens: Option<u32>,
+    pub(super) reasoning_effort: Option<&'static str>,
     pub(super) before_tool_callbacks: Vec<Arc<dyn BeforeToolCallback>>,
     pub(super) after_tool_callbacks: Vec<Arc<dyn AfterToolCallback>>,
     pub(super) before_llm_callbacks: Vec<Arc<dyn BeforeLlmCallback>>,
@@ -63,6 +65,8 @@ impl Agent {
             toolbox,
             max_steps: 10,
             max_output_tokens: 2048,
+            expanded_output_tokens: None,
+            reasoning_effort: None,
             before_tool_callbacks: Vec::new(),
             after_tool_callbacks: Vec::new(),
             before_llm_callbacks: Vec::new(),
@@ -83,6 +87,16 @@ impl Agent {
 
     pub fn with_max_output_tokens(mut self, tokens: u32) -> Self {
         self.max_output_tokens = tokens;
+        self
+    }
+
+    pub fn with_output_retry(mut self, tokens: u32) -> Self {
+        self.expanded_output_tokens = Some(tokens);
+        self
+    }
+
+    pub fn with_reasoning_effort(mut self, effort: Option<&'static str>) -> Self {
+        self.reasoning_effort = effort;
         self
     }
 

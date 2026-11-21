@@ -3,8 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rust AI Agent</title>
+  <title>Mika</title>
   <link rel="stylesheet" href="style.css">
+  <script src="vendor/markdown-it.min.js" defer></script>
+  <script src="vendor/katex.min.js" defer></script>
+  <script src="vendor/markdown-it-tex.min.js" defer></script>
+  <script src="markdown.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -12,7 +16,7 @@
     <div class="brand">
       <span class="brand-icon" aria-hidden="true">&gt;_</span>
       <div>
-        <h1>Rust AI Agent</h1>
+        <h1>Mika</h1>
         <p>工作区助手</p>
       </div>
     </div>
@@ -43,7 +47,10 @@
           <h2 id="chat-title">会话</h2>
           <p id="status" role="status">正在初始化</p>
         </div>
-        <button id="new-session" type="button" disabled>新建会话</button>
+        <div class="chat-actions">
+          <button id="undo-operation" type="button" title="撤回此工作区最近一次文件操作" hidden>撤回文件操作</button>
+          <button id="new-session" type="button" disabled>新建会话</button>
+        </div>
       </header>
       <div class="chat-scroll" id="chat-scroll">
         <div id="history" aria-label="会话记录"></div>
@@ -58,16 +65,49 @@
            aria-valuenow="72" tabindex="0"><span aria-hidden="true"></span></div>
       <div class="bottom">
         <p id="error" class="error" role="alert" hidden></p>
+        <div id="composer-notice" class="composer-notice" hidden>
+          <p id="composer-help" role="status"></p>
+          <button id="retry-startup" type="button" hidden>重试初始化</button>
+        </div>
         <section id="approval" class="approval" aria-labelledby="approval-title" hidden>
           <h2 id="approval-title">工具调用审批</h2>
           <p id="approval-description"></p>
           <div id="approval-calls"></div>
           <button id="submit-decisions" class="primary" type="button" disabled>提交审批</button>
+          <button id="stop-pending" type="button">停止本轮</button>
         </section>
+        <ul id="attachment-list" aria-label="待发送附件" hidden></ul>
         <form id="composer">
+          <div id="edit-notice" class="composer-notice" hidden>
+            <p>编辑旧消息，重新发送后从这里开启新会话。</p>
+            <button id="cancel-edit" type="button">取消编辑</button>
+          </div>
           <label class="visually-hidden" for="message">任务说明</label>
-          <textarea id="message" rows="2" maxlength="24000" placeholder="描述你希望 Agent 完成的任务…" disabled></textarea>
-          <button id="send" class="primary" type="submit" disabled>发送 <span aria-hidden="true">↗</span></button>
+          <textarea id="message" rows="2" maxlength="24000" aria-describedby="composer-help" placeholder="描述任务… Enter 发送，Shift + Enter 换行"></textarea>
+          <div class="composer-toolbar">
+            <button id="choose-attachments" type="button" title="添加本机文档或数据文件" disabled>附件</button>
+            <label>推理
+              <select id="reasoning-level" disabled>
+                <option value="default">模型默认</option>
+                <option value="off">关闭</option>
+                <option value="low">低</option>
+                <option value="high">高</option>
+                <option value="max">最高</option>
+              </select>
+            </label>
+            <label>权限
+              <select id="permission-mode" disabled>
+                <option value="read_only">只读</option>
+                <option value="workspace_approval">工作区审批</option>
+                <option value="full_access">完全访问</option>
+              </select>
+            </label>
+            <label title="限制会话使用能记录撤回的文件工具和查询工具">
+              <input id="reversible-only" type="checkbox" checked disabled>仅可撤回
+            </label>
+            <button id="send" class="primary" type="submit" disabled>发送 <span aria-hidden="true">↗</span></button>
+            <button id="stop-generation" class="stop-button" type="button" hidden>停止生成</button>
+          </div>
         </form>
       </div>
     </main>
@@ -80,6 +120,30 @@
       <button id="confirm-delete" class="danger" type="button">删除会话</button>
     </div>
   </dialog>
+  <dialog id="undo-dialog" aria-labelledby="undo-title">
+    <div class="settings-heading"><h2 id="undo-title">撤回文件操作</h2></div>
+    <p id="undo-description" class="dialog-description"></p>
+    <div class="settings-footer">
+      <button id="cancel-undo" type="button" autofocus>取消</button>
+      <button id="confirm-undo" type="button" class="primary">确认撤回</button>
+    </div>
+  </dialog>
+  <dialog id="full-access-dialog" aria-labelledby="full-access-title">
+    <div class="settings-heading"><h2 id="full-access-title">为当前会话启用完全访问</h2></div>
+    <p class="dialog-description">完全访问允许 Mika 直接执行工作区文件操作和隔离沙箱操作。本机 PowerShell 或打开应用仍需允许不可撤回操作，并逐次审批。</p>
+    <div class="settings-footer">
+      <button id="cancel-full-access" type="button" autofocus>取消</button>
+      <button id="confirm-full-access" class="primary" type="button">启用完全访问</button>
+    </div>
+  </dialog>
+  <dialog id="irreversible-dialog" aria-labelledby="irreversible-title">
+    <div class="settings-heading"><h2 id="irreversible-title">允许不可撤回操作</h2></div>
+    <p class="dialog-description">当前会话可申请解压、外部写入以及权限允许的本机 PowerShell。沙箱从临时目录改为按会话保存。打开桌面应用使用独立的单次审批。</p>
+    <div class="settings-footer">
+      <button id="cancel-irreversible" type="button" autofocus>取消</button>
+      <button id="confirm-irreversible" class="primary" type="button">允许</button>
+    </div>
+  </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
     <form id="settings-form">
       <header class="settings-heading">
@@ -88,30 +152,30 @@
       </header>
       <div class="settings-content">
         <section class="skills-path">
-          <h3>权限与当前工具</h3>
-          <p class="muted">文件操作限定在所选工作区。写入、删除、解压、导入沙箱和执行代码需要逐次审批；读取的内容可能发送给配置的模型。当前不支持切换审批模式。</p>
+          <h3>当前会话工具</h3>
+          <p class="muted">文件工具以所选工作区为根目录。读取的内容可能发送给配置的模型。</p>
           <p id="available-tools" class="muted"></p>
         </section>
-        <label class="setting-row">
-          <span><strong>代码沙箱</strong><small>模型可按任务调用 Python、Bash 和工作区文件导入，操作前仍需审批。</small><small id="sandbox-detail"></small></span>
-          <input id="feature-code" name="code" type="checkbox">
-        </label>
-        <label class="setting-row">
+        <div class="setting-row">
+          <span><strong>代码沙箱</strong><small>各权限模式均可隔离运行 Python、Bash 与导入文件。完全访问可直接执行。</small><small id="sandbox-detail"></small></span>
+          <input id="feature-code" name="code" type="checkbox" aria-label="代码沙箱">
+        </div>
+        <div class="setting-row">
           <span><strong>技能</strong><small>Agent 根据任务按需加载已安装的 SKILL.md。</small></span>
-          <input id="feature-skills" name="skills" type="checkbox">
-        </label>
+          <input id="feature-skills" name="skills" type="checkbox" aria-label="技能">
+        </div>
         <div class="skills-path">
           <p id="skills-directory" class="muted"></p>
           <button id="choose-skills" type="button">更改技能目录</button>
         </div>
-        <label class="setting-row">
+        <div class="setting-row">
           <span><strong>长期记忆</strong><small>通过配置的模型提炼记忆，并按工作区保存在本机。</small></span>
-          <input id="feature-memory" name="memory" type="checkbox">
-        </label>
-        <label class="setting-row">
+          <input id="feature-memory" name="memory" type="checkbox" aria-label="长期记忆">
+        </div>
+        <div class="setting-row">
           <span><strong>音频分析</strong><small id="audio-detail">启用后可在审批通过时把音频发给配置的模型。</small></span>
-          <input id="feature-audio" name="audio" type="checkbox">
-        </label>
+          <input id="feature-audio" name="audio" type="checkbox" aria-label="音频分析">
+        </div>
         <p id="settings-error" class="error" role="alert" hidden></p>
       </div>
       <footer class="settings-footer">

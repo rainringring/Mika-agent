@@ -7,7 +7,7 @@ use crate::application::Team;
 use std::io::{self, IsTerminal};
 use uuid::Uuid;
 
-pub const HELP: &str = "+# 交互命令
+pub const HELP: &str = "# 交互命令
 
 - `/help` 显示帮助
 - `/new` 新建会话
@@ -65,7 +65,7 @@ struct Terminal {
 
 impl Terminal {
     fn banner(&self) {
-        println!("Rust AI Agent · {}\n输入 /help 查看命令。", self.team.model);
+        println!("Mika · {}\n输入 /help 查看命令。", self.team.model);
     }
 
     async fn turn(&mut self, prompt: &str) -> anyhow::Result<()> {
