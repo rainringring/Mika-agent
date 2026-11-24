@@ -1,3 +1,5 @@
+//! 枚举本地目标目录中的文件和子目录，生成工具返回的文本。
+
 use std::{fs, path::Path};
 
 pub fn list(path: &str) -> anyhow::Result<String> {

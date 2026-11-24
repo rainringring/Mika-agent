@@ -1,3 +1,5 @@
+//! 估算本次模型请求的 token 用量，并按阈值压缩历史，同时维持工具调用与结果的对应关系。
+
 use std::collections::HashSet;
 
 use crate::{
@@ -46,6 +48,7 @@ impl BeforeLlmCallback for ContextOptimizer {
         if self.enable_compaction {
             compaction::omit_completed_writes(request);
         }
+        // 达到输入阈值后才进一步压缩、摘要或裁剪。做完一步会重新估算预算。
         let before = count_tokens(&self.model, request);
         if before < self.token_threshold {
             return;
@@ -114,6 +117,7 @@ pub fn count_tokens(_model: &str, request: &LlmRequest) -> usize {
     total
 }
 
+// 截取历史前先找完整的工具边界，避免请求里出现没有对应调用的工具结果。
 fn find_safe_start(contents: &[ContentItem], mut start: usize) -> usize {
     loop {
         let call_ids: HashSet<&str> = contents[start..]

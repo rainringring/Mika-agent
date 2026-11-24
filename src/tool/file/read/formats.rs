@@ -1,3 +1,4 @@
+//! 在大小和条数限制下，从 PDF、办公文档、表格等本地文件中提取可读文本。
 //! Bounded text extraction for local documents and benchmark attachments.
 use calamine::{Reader, open_workbook_auto_from_rs};
 use quick_xml::{events::Event, name::QName};

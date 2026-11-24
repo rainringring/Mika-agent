@@ -1,3 +1,5 @@
+//! 验证多 Agent 节点之间的上下文传递，以及暂停审批后恢复同一工作流的行为。
+
 use super::*;
 use crate::agent::{
     context::ExecutionContext,

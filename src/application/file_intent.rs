@@ -1,3 +1,5 @@
+//! 从用户消息识别文件创建或写入意图，供桌面工具选择和交付验证复用。
+
 use std::{path::Path, sync::LazyLock};
 
 use anyhow::ensure;
@@ -23,6 +25,7 @@ pub fn prose_lines(text: &str) -> impl Iterator<Item = &str> {
     marked_prose_lines(text).filter_map(|(line, prose)| prose.then_some(line))
 }
 
+// 逐行标记文本是否处于引用或围栏内。文件名出现在示例代码中时，调用方可依据标记理解它的用途。
 /// Pair each line with whether it belongs to prose outside fences and quotes.
 pub fn marked_prose_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
     let mut fence = None;

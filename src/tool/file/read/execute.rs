@@ -1,3 +1,5 @@
+//! 按文件类型读取内容，在适用的检索路径中切分长文本并排序相关片段。
+
 use std::{
     fs,
     io::{BufRead, BufReader, Read},

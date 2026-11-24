@@ -1,3 +1,5 @@
+//! 处理桌面文件交互，包括选择附件、打开已核验产物的目录和撤回文件操作。
+
 use super::{Attachment, Desktop, Snapshot};
 use mika::application::PermissionMode;
 use std::{

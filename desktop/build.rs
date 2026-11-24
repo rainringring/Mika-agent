@@ -1,3 +1,5 @@
+//! 为 Tauri 生成桌面命令清单与权限元数据，并让构建系统跟踪 WebView 资源的变动。
+
 fn main() {
     println!("cargo:rerun-if-changed=ui");
     let commands = tauri_build::AppManifest::new().commands(&[
@@ -11,6 +13,7 @@ fn main() {
         "open_session",
         "delete_session",
         "save_features",
+        "save_model_connection",
         "save_session_preferences",
         "choose_skills_directory",
         "choose_attachments",

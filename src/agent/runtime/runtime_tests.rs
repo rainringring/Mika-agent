@@ -1,3 +1,5 @@
+//! 覆盖 Agent 的关键运行分支，包括工具审批恢复、终止条件和回复持久化。
+
 use crate::agent::event::ToolCall;
 use crate::tool::{ToolBox, final_answer::FinalAnswerTool};
 use async_openai::types::chat::{

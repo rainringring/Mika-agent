@@ -1,4 +1,7 @@
+//! 管理全局功能开关、技能目录和会话偏好，应用设置后返回最新桌面快照。
+
 use super::{AppState, Desktop, Snapshot, storage_error, workspace::pick_folder};
+use crate::model_connection::ModelConnectionChange;
 use crate::storage::{SessionPreferences, Settings};
 use mika::application::{DesktopFeatures, PermissionMode};
 use tauri::{State, WebviewWindow};
@@ -9,14 +12,7 @@ pub async fn save_features(
     features: DesktopFeatures,
 ) -> Result<Snapshot, String> {
     let mut state = desktop.lock()?;
-    if state
-        .active
-        .as_ref()
-        .is_some_and(|active| !active.conversation.pending.is_empty())
-    {
-        return Err("请先处理当前会话的工具审批，再更改设置。".into());
-    }
-    let mut settings = state.settings.clone();
+    let mut settings = editable_settings(&state)?;
     settings.features = DesktopFeatures {
         permission: settings.features.permission,
         reasoning: settings.features.reasoning,
@@ -24,6 +20,29 @@ pub async fn save_features(
     };
     apply_settings(&desktop, &mut state, settings).await?;
     desktop.view(&state)
+}
+
+#[tauri::command]
+pub async fn save_model_connection(
+    desktop: State<'_, Desktop>,
+    connection: ModelConnectionChange,
+) -> Result<Snapshot, String> {
+    let mut state = desktop.lock()?;
+    let mut settings = editable_settings(&state)?;
+    settings.model_connection = connection.apply(settings.model_connection.as_ref())?;
+    apply_settings(&desktop, &mut state, settings).await?;
+    desktop.view(&state)
+}
+
+fn editable_settings(state: &AppState) -> Result<Settings, String> {
+    if state
+        .active
+        .as_ref()
+        .is_some_and(|active| !active.conversation.pending.is_empty())
+    {
+        return Err("请先处理当前会话的工具审批，再更改设置。".into());
+    }
+    Ok(state.settings.clone())
 }
 
 #[tauri::command]

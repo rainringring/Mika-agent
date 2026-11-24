@@ -1,3 +1,5 @@
+//! 将长期记忆检索暴露给 Agent，按问题查询相关记录并格式化成工具结果。
+
 use std::sync::Arc;
 
 use anyhow::Ok;

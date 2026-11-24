@@ -1,3 +1,5 @@
+//! 定义可通过宿主桥接调用的维基百科修订查询，并整理请求参数和响应。
+
 use serde_json::{Value, json};
 
 use crate::sandbox::bridge::SandboxTool;

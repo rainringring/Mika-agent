@@ -1,3 +1,5 @@
+//! 把本地音频编码后提交给配置的模型，并提供符合 Tool 契约的调用入口。
+
 use std::path::Path;
 
 use async_openai::types::chat::{
@@ -50,7 +52,7 @@ pub async fn analyze_audio(file_path: &str, query: &str, model: &str) -> anyhow:
         .max_tokens(1024u32)
         .build()?;
 
-    let client = async_openai::Client::new();
+    let client = crate::llm::client();
     let response = client.chat().create(request).await?;
 
     response

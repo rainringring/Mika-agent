@@ -1,3 +1,5 @@
+//! 根据媒体文件扩展名选择图像或音频分析，并检查相关模型能力是否配置。
+
 use std::path::Path;
 
 use schemars::JsonSchema;

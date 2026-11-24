@@ -1,7 +1,10 @@
+//! 定义会话记录的存储格式。普通消息、工具调用和工具结果共用一条按时间排列的事件历史。
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+// JSON 的 type 字段由 Serde 写入，用来区分正文、工具请求和工具结果。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ContentItem {
@@ -20,6 +23,7 @@ pub enum ContentItem {
     },
 }
 
+// 同一个 tool_call_id 将工具请求、审批选择和最终结果关联起来。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolCall {
     pub tool_call_id: String,

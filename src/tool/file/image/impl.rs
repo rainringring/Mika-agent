@@ -1,3 +1,5 @@
+//! 把图像分析封装成 Agent 工具，解析路径和用户问题，调用模型分析实现。
+
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;

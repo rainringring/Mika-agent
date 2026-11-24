@@ -1,3 +1,4 @@
+/* 为 WebView 提供会话布局、消息显示、编辑器和交互控件的视觉样式。 */
 :root {
   color-scheme: dark;
   font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", sans-serif;
@@ -41,6 +42,7 @@ p, h1, h2, pre { margin: 0; }
 }
 .topbar-actions { display: flex; gap: 12px; align-items: center; }
 .layout { min-height: 0; flex: 1; display: grid; grid-template-columns: 275px minmax(0, 1fr); }
+/* 侧栏列出会话。主区保留自己的内容与滚动布局。 */
 .sidebar {
   min-height: 0; overflow: auto; display: flex; flex-direction: column;
   background: var(--panel); border-right: 1px solid var(--line);
@@ -165,6 +167,21 @@ dialog::backdrop { background: rgb(0 0 0 / 62%); }
 .settings-heading { border-bottom: 1px solid var(--line); }
 .settings-heading h2 { font-size: 18px; }
 .settings-content { padding: 0 19px; }
+.settings-panel { display: flex; flex-direction: column; max-height: calc(100vh - 48px); }
+.settings-panel > .settings-heading, .settings-panel > .settings-footer, .settings-feedback { flex-shrink: 0; }
+.settings-panel .settings-content { min-height: 0; overflow-y: auto; }
+.settings-feedback { padding: 8px 19px 0; }
+#feature-settings-status { margin-right: auto; }
+.model-settings { display: grid; gap: 6px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.model-settings-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+.model-settings h3 { margin: 0; font-size: 15px; }
+.model-settings label { margin-top: 4px; font-size: 13px; }
+.model-settings input {
+  min-width: 0; padding: 7px 9px; font: inherit; color: inherit;
+  background: #151b25; border: 1px solid var(--line); border-radius: 6px;
+}
+.model-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.model-settings-actions button { font-size: 12px; }
 .setting-row { display: flex; justify-content: space-between; align-items: center; gap: 18px; padding: 15px 0; border-bottom: 1px solid var(--line); }
 .setting-row small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .setting-row input { width: 19px; height: 19px; accent-color: var(--accent); }

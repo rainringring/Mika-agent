@@ -1,3 +1,5 @@
+//! 定义模型可用的网页搜索参数，包括查询与结果范围相关选项。
+
 use async_openai::types::chat::{ChatCompletionTool, ChatCompletionTools, FunctionObjectArgs};
 use serde_json::json;
 

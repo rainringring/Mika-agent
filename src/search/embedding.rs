@@ -1,3 +1,5 @@
+//! 调用模型服务生成文本向量，并提供用于本地词法排序的确定性向量实现。
+
 use anyhow::Ok;
 use async_openai::types::embeddings::{CreateEmbeddingRequestArgs, EmbeddingInput};
 
@@ -6,7 +8,7 @@ pub async fn embed_texts(texts: &[String], model: &str) -> anyhow::Result<Vec<Ve
         return Ok(Vec::new());
     }
 
-    let client = async_openai::Client::new();
+    let client = crate::llm::client();
     let request = CreateEmbeddingRequestArgs::default()
         .model(model)
         .input(EmbeddingInput::StringArray(texts.to_vec()))

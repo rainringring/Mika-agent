@@ -1,3 +1,5 @@
+//! 实现终端中的会话与工作区相关命令，以及与附件和工具交互的辅助处理。
+
 use std::io::{self, IsTerminal, Write};
 
 use uuid::Uuid;

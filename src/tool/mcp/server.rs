@@ -1,3 +1,5 @@
+//! 按服务名选择 MCP 服务实现，并在标准输入输出传输上提供它。
+
 mod expense;
 mod wikipedia;
 

@@ -13,6 +13,7 @@
     "allow-open-session",
     "allow-delete-session",
     "allow-save-features",
+    "allow-save-model-connection",
     "allow-save-session-preferences",
     "allow-choose-skills-directory",
     "allow-choose-attachments",

@@ -1,3 +1,5 @@
+//! 实现工作区文件写入、沙箱产物导出和附件导入，集中处理落盘前的检查。
+
 use std::{
     ffi::OsStr,
     fs,
@@ -442,6 +444,7 @@ pub(super) fn persist(
     persist_checked(workspace, destination, content, overwrite, || Ok(()))
 }
 
+// 先完整写入同目录临时文件，提交到目标路径前再次校验工作区和调用方条件。
 pub(super) fn persist_checked(
     workspace: &Workspace,
     destination: &Path,

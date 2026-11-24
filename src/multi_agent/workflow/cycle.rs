@@ -1,3 +1,5 @@
+//! 反复运行同一个节点，按停止条件或轮数上限结束，并向上层交还暂停状态。
+
 use std::sync::Arc;
 
 use async_trait::async_trait;

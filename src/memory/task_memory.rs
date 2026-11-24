@@ -1,3 +1,5 @@
+//! 定义模型提取的任务记忆及去重判断结果，供 JSON 解析、向量索引和存储共用。
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

@@ -1,3 +1,5 @@
+//! 处理搜索工具返回的较长内容，按搜索问题整理结果并保留来源信息。
+
 use std::collections::HashSet;
 
 use serde_json::Value;

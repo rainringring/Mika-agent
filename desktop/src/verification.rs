@@ -1,3 +1,5 @@
+//! 从本轮成功工具事件提取证据，核对文件交付和来源链接，并生成可显示的核验结果。
+
 use std::{
     collections::{BTreeSet, HashMap},
     sync::LazyLock,
@@ -324,6 +326,7 @@ fn only_verified_claims(answer: &str, verified: &[String]) -> Option<String> {
     (!retained.is_empty()).then(|| retained.to_owned())
 }
 
+// 核对用户本轮请求、成功的工具回执以及工作区里当前实际存在的文件。
 pub(crate) fn verify_deliverable(scope: Option<&Workspace>, conversation: &mut Conversation) {
     let events: Vec<_> = conversation
         .session

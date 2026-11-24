@@ -1,3 +1,5 @@
+//! 把搜索参数转换成 Tavily 请求，并将响应整理成可供 Agent 使用的结果。
+
 use core::str;
 use std::time::Duration;
 

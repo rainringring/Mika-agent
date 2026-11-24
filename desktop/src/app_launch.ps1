@@ -1,5 +1,6 @@
 $ProgressPreference = 'SilentlyContinue'
 
+# 先统一全半角、分隔符和大小写，再把请求名称与系统搜索结果比较。
 function Normalize-Label([string] $label) {
     return ($label.Normalize([Text.NormalizationForm]::FormKC) -replace '[^\p{L}\p{N}]', '').ToLowerInvariant()
 }

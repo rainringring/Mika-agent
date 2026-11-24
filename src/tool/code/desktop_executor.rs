@@ -1,3 +1,5 @@
+//! 为桌面端按需启动和复用 Podman 沙箱，并在执行器出现错误时释放当前实例。
+
 use std::sync::Arc;
 
 use tokio::sync::Mutex;

@@ -1,3 +1,5 @@
+//! 把较早内容整理成可注入模型请求的摘要，并管理摘要生成和复用所需的状态。
+
 use anyhow::Ok;
 use async_openai::types::chat::{
     ChatCompletionRequestSystemMessageArgs, ChatCompletionRequestUserMessageArgs,
@@ -100,7 +102,7 @@ impl Summarization {
     }
 
     async fn generate_summary(&self, history: &str) -> anyhow::Result<String> {
-        let client = async_openai::Client::new();
+        let client = crate::llm::client();
         let request = CreateChatCompletionRequestArgs::default()
             .model(self.model.clone())
             .messages(vec![

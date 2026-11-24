@@ -45,6 +45,7 @@ function element(tag, text, className) {
   return node;
 }
 
+// 统一根据活动会话、运行状态、审批和撤回状态更新控件。
 function updateControls() {
   const active = snapshot?.active;
   const busy = Boolean(operation) || undoBusy;
@@ -60,6 +61,9 @@ function updateControls() {
   ui["close-settings"].disabled = busy;
   ui["choose-skills"].disabled = busy;
   ui["save-settings"].disabled = busy || pending;
+  for (const id of ["model-base-url", "model-name", "model-api-key", "save-model-connection", "use-environment"]) {
+    ui[id].disabled = busy || pending;
+  }
   ui["permission-mode"].disabled = busy || pending || !canUseWorkspace;
   ui["reasoning-level"].disabled = ui["permission-mode"].disabled || !snapshot?.reasoning_supported;
   ui["reversible-only"].disabled = ui["permission-mode"].disabled;
@@ -112,8 +116,7 @@ function composerBlock(active) {
   if (!snapshot) return "初始化后可以发送消息。";
   if (!active) return "选择工作区后可以发送消息。";
   if (!active.can_run) return "工作区不可用，请重新选择文件夹。";
-  if (snapshot.config_error) return `请修复 ${snapshot.config_dir}\\.env 中的配置，然后重启应用。`;
-  if (!snapshot.credentials_ready) return `请在 ${snapshot.config_dir}\\.env 中配置 OPENAI_API_KEY，然后重启应用。`;
+  if (!snapshot.credentials_ready) return "请在「设置 → 模型连接」中配置 API 密钥。";
   return "";
 }
 
@@ -286,6 +289,7 @@ function toolCaption(item) {
   return typeof target === "string" ? `${label} ${compact(target)}` : label;
 }
 
+// 正式会话事件从这里进入界面，工具调用及结果按执行记录展示。
 function appendEvent(container, group, event, expanded = new Set(), active = null) {
   if (event.author === "user") group = null;
   for (const item of event.content) {
@@ -437,7 +441,7 @@ function renderError() {
 
 function render() {
   const active = snapshot?.active;
-  ui.model.textContent = active?.model ?? "DeepSeek";
+  ui.model.textContent = active?.model ?? snapshot?.model_connection?.model ?? "DeepSeek";
   ui["workspace-path"].textContent = active?.workspace ?? "尚未选择文件夹";
   renderSessions(active);
   renderCapabilities(active);
@@ -459,6 +463,7 @@ function removeLiveMessage() {
   liveMessage = null;
 }
 
+// 保留完整的临时 Markdown 源文本，将连续到达的增量合并后再渲染。
 function appendLiveText(agent, delta) {
   if (!liveMessage) {
     const entry = message(agent, "");
@@ -477,6 +482,7 @@ function appendLiveText(agent, delta) {
   }, 65);
 }
 
+// 通过 Tauri Channel 接收 Rust 的实时更新，并根据本轮运行状态处理临时文字和正式事件。
 function liveUpdate(update) {
   if (!operation) return;
   if (update.type === "undo") {
@@ -529,6 +535,7 @@ function liveUpdate(update) {
   if (follow) chat.scrollTop = chat.scrollHeight;
 }
 
+// 统一封装 Tauri 命令调用。流式命令额外创建 Channel，把 onmessage 连接到 liveUpdate。
 async function run(command, args, label, streamed = false) {
   if (!bridge || operation || undoBusy) return false;
   let settle;
@@ -664,11 +671,29 @@ ui["confirm-undo"].addEventListener("click", async () => {
 });
 ui["open-settings"].addEventListener("click", () => {
   renderSettings();
+  writeModelSettings();
+  ui["feature-settings-status"].textContent = "";
   ui["settings-error"].hidden = true;
   ui.settings.showModal();
 });
+
+function writeModelSettings() {
+  const connection = snapshot.model_connection;
+  ui["model-base-url"].value = connection.base_url;
+  ui["model-name"].value = connection.model;
+  ui["model-api-key"].value = "";
+  ui["model-api-key"].placeholder = connection.saved && snapshot.credentials_ready
+    ? "留空保留密钥 · 更换地址时重新输入"
+    : "粘贴模型服务的 API 密钥";
+  ui["model-connection-status"].textContent = connection.saved
+    ? snapshot.credentials_ready ? "已保存到本机" : "请重新输入密钥"
+    : snapshot.credentials_ready ? "使用环境配置" : snapshot.config_error ? "环境配置读取失败" : "尚未配置";
+  ui["use-environment"].hidden = !connection.saved;
+}
+
 ui["close-settings"].addEventListener("click", () => ui.settings.close());
 ui.settings.addEventListener("cancel", event => { if (operation) event.preventDefault(); });
+ui.settings.addEventListener("close", () => { ui["model-api-key"].value = ""; });
 ui["choose-skills"].addEventListener("click", async () => {
   const draft = readFeatures();
   await run("choose_skills_directory", {}, "正在更新技能目录…");
@@ -677,8 +702,33 @@ ui["choose-skills"].addEventListener("click", async () => {
 });
 ui["settings-form"].addEventListener("submit", async event => {
   event.preventDefault();
-  if (await run("save_features", { features: readFeatures() }, "正在保存设置…")) ui.settings.close();
+  if (await run("save_features", { features: readFeatures() }, "正在保存功能设置…")) {
+    ui["feature-settings-status"].textContent = "功能设置已保存";
+  }
 });
+ui["settings-form"].addEventListener("change", () => {
+  ui["feature-settings-status"].textContent = "";
+});
+
+ui["model-connection-form"].addEventListener("submit", async event => {
+  event.preventDefault();
+  await saveModelSettings({
+    action: "save",
+    base_url: ui["model-base-url"].value.trim(),
+    model: ui["model-name"].value.trim(),
+    api_key: ui["model-api-key"].value.trim(),
+  }, "正在保存模型配置…");
+});
+ui["use-environment"].addEventListener("click", () =>
+  saveModelSettings({ action: "use_environment" }, "正在切换到环境配置…"));
+
+async function saveModelSettings(connection, label) {
+  const featureDraft = readFeatures();
+  const saved = await run("save_model_connection", { connection }, label);
+  writeSettings(featureDraft);
+  if (saved) writeModelSettings();
+}
+
 function readFeatures() {
   return Object.fromEntries(featureNames.map(name => [name, ui[`feature-${name}`].checked]));
 }
@@ -699,6 +749,7 @@ function renderSessionPreferences() {
   }[ui["permission-mode"].value];
 }
 
+// 把权限与推理档位的改动保存到当前会话，再渲染命令返回的快照。
 async function saveSessionPreferences(changes, confirmation = {}) {
   const active = snapshot?.active;
   if (!active) return;

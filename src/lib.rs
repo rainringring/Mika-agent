@@ -1,3 +1,5 @@
+//! Mika 的共享 Rust 库入口。终端和桌面程序都可以调用这里导出的 Agent、工具与应用层能力。
+
 pub mod application;
 pub mod constant;
 pub mod llm;

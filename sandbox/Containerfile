@@ -1,8 +1,10 @@
 # Containerfile
+# 以 Python 环境为基础构建沙箱镜像。Rust 启动容器时再设置挂载路径与权限。
 FROM docker.io/library/python:3.12-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
+# 预装数据处理和文件转换所需的库，默认禁用网络的沙箱也可以直接导入它们。
 RUN pip install --no-cache-dir pandas openpyxl numpy pypdf requests matplotlib
 WORKDIR /workspace
 

@@ -1,3 +1,5 @@
+//! 实现 Tool 接口，将模型生成的 JSON 参数交给计算器并包装返回值。
+
 use schemars::schema_for;
 use serde_json::Value;
 

@@ -1,3 +1,5 @@
+//! 定义结构化行动计划、各步骤及难度枚举，供模型按 schema 返回。
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

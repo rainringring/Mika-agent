@@ -1,3 +1,5 @@
+//! 登记工具模块，定义按名称查询的工具集合，并组装运行时可用的默认工具。
+
 use std::{collections::HashMap, sync::Arc};
 
 use self::{

@@ -1,3 +1,5 @@
+//! 把 Mika 的内部历史转换成模型接口要的角色消息，并合并相邻的工具调用。
+
 use async_openai::types::chat::{
     ChatCompletionMessageToolCall, ChatCompletionMessageToolCalls,
     ChatCompletionRequestAssistantMessageArgs, ChatCompletionRequestMessage,
@@ -61,10 +63,12 @@ impl Agent {
                             id: tool_call_id.clone(),
                             function: FunctionCall {
                                 name: name.clone(),
+                                // 模型协议把工具参数装在字符串字段中，这里将内部的 JSON 值序列化为文本。
                                 arguments: arguments.to_string(),
                             },
                         });
 
+                    // 连续的工具调用属于同一条 assistant 消息。遇到正文或工具结果时会重新开始分组。
                     if previous_was_tool_call {
                         let Some(ChatCompletionRequestMessage::Assistant(last)) =
                             messages.last_mut()

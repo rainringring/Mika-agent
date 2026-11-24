@@ -1,3 +1,5 @@
+//! 接收模型 SSE，按候选项和工具序号组装分片，校验结束状态并报告流式进度。
+
 use std::collections::BTreeMap;
 
 use async_openai::{
@@ -13,6 +15,7 @@ use serde_json::Value;
 
 use super::ask::is_retryable;
 
+// 流式与非流式路径都可以生成此结构，外层 Agent 因此能统一处理文本、调用与用量。
 #[derive(Default)]
 pub(crate) struct StreamedCompletion {
     pub content: Option<String>,
@@ -45,6 +48,7 @@ pub(crate) async fn stream_completion(
     mut on_file_write_payload: impl FnMut(),
     mut on_retry: impl FnMut(),
 ) -> anyhow::Result<StreamedCompletion> {
+    // 断流重试重新进入 stream_once，由新的累积状态接收响应。已结束的工具步骤保存在外层会话里。
     for attempt in 0..2 {
         let result = stream_once(
             client,
@@ -68,6 +72,7 @@ pub(crate) async fn stream_completion(
     unreachable!()
 }
 
+// 这里的 FnMut 允许多次通知同一个回调，也允许回调更新它捕获的状态。
 async fn stream_once(
     client: &async_openai::Client<async_openai::config::OpenAIConfig>,
     request: &Value,
@@ -95,6 +100,7 @@ async fn stream_once(
             }
             chunk => chunk?,
         };
+        // 有些事件仅报告用量，因此在筛选候选项之前先处理 usage。
         if let Some(usage) = chunk.get("usage").filter(|usage| !usage.is_null()) {
             completion.usage = Some(serde_json::from_value(usage.clone())?);
         }
@@ -135,6 +141,7 @@ async fn stream_once(
             }
         }
     }
+    // 产生完整的结束原因后才能确认流已完成，再核对工具调用批次及每项的名称和 ID。
     anyhow::ensure!(finish.is_some(), StreamInterrupted);
     validate_finish(finish, !calls.is_empty())?;
     for call in calls.into_values() {
@@ -169,6 +176,7 @@ pub(crate) fn request_body(
     if let Some(effort) = effort {
         body["reasoning_effort"] = Value::String(effort.into());
     }
+    // 工具往返需要时，从会话状态按工具调用 ID 回填之前的推理内容。
     if effort != Some("none")
         && body.get("tools").is_some()
         && let Some(messages) = body["messages"].as_array_mut()
@@ -197,6 +205,7 @@ fn accumulate(
     if let Some(text) = choice.delta.content {
         content.get_or_insert_with(String::new).push_str(&text);
     }
+    // 这里的 index 是候选项内的工具序号。分别累积各调用的函数名称和 JSON 参数片段。
     for chunk in choice.delta.tool_calls.into_iter().flatten() {
         let call = calls.entry(chunk.index).or_default();
         if let Some(id) = chunk.id {

@@ -1,3 +1,5 @@
+//! 把 ZIP 解压暴露为 Agent 工具，定义参数和执行前的确认提示。
+
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
 use serde_json::Value;

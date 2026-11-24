@@ -1,3 +1,5 @@
+//! 多 Agent 示例程序的入口，按所选示例组装并运行不同的协作工作流。
+
 use mika::{
     agent::{context::ExecutionContext, runtime::Agent},
     constant::DEEPSEEK_FLASH_4_1,

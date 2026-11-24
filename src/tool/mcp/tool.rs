@@ -1,3 +1,5 @@
+//! 将服务端声明的 MCP 工具转换成 Agent 可用的 Tool，完成参数与响应的适配。
+
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -6,6 +8,7 @@ use crate::tools::{mcp::client::McpClient, tool::Tool};
 
 use crate::agent::ExecutionContext;
 
+// 适配层保留服务端提供的工具名称和参数定义，实际调用由共享的 MCP 客户端发给服务进程。
 /// 把一个 MCP 工具包装成 Agent 认识的 Tool trait。
 /// 一个 McpTool 对应 MCP Server 的 list_tools() 里的一条工具信息，
 /// execute 的时候再转发给 McpClient::call_tool，

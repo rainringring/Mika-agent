@@ -1,3 +1,5 @@
+//! 把沙箱执行器组装成 Python、Bash 和文件传入工具，并按运行方式配置工作区。
+
 use std::{sync::Arc, time::Duration};
 
 use crate::{

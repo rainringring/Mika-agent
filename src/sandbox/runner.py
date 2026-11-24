@@ -39,6 +39,7 @@ def _clip(text):
         return text
     return text[:_MAX_CHARS] + f"\n...[truncated {len(text) - _MAX_CHARS} chars]"
 
+# 将用户代码的输出捕获到内存，协议消息继续使用保存下来的 stdout。
 def _run(code, timeout):
     out, err = io.StringIO(), io.StringIO()
     value, error = None, None
@@ -69,6 +70,7 @@ def _run(code, timeout):
         "error": error,
     }
 
+# 逐行读取宿主请求。运行器复用全局变量，使同一沙箱里的多次执行可以接续状态。
 def main():
     while True:
         line = _proto_in.readline()

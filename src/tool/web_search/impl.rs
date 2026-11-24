@@ -1,3 +1,5 @@
+//! 将网页搜索实现接入 Tool 接口，负责接收参数并序列化搜索结果。
+
 use schemars::schema_for;
 
 use crate::tools::{

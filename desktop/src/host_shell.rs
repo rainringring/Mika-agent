@@ -1,3 +1,5 @@
+//! 提供宿主 PowerShell 与应用启动工具，负责构造确认信息、执行命令和收集进程输出。
+
 use std::{
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},

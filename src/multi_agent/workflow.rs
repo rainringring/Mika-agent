@@ -1,3 +1,5 @@
+//! 导出串行、并行、循环与按名称转交四种工作流策略。
+
 mod cycle;
 mod parallel;
 mod sequential;

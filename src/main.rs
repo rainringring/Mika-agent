@@ -1,3 +1,5 @@
+//! 终端程序入口，加载环境变量和日志配置，再将命令行参数交给终端运行模块。
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();

@@ -1,3 +1,5 @@
+//! 为工具执行前后和 Agent 完成后定义扩展接口，由运行时按注册顺序调用。
+
 #[path = "callback/before_llm_callback/context_optimizer.rs"]
 pub mod context_optimizer;
 #[path = "callback/after_tool_callback/search_compressor.rs"]
@@ -13,12 +15,14 @@ pub struct ToolCallView<'a> {
     pub arguments: &'a Value,
 }
 
+// 前置回调可读取调用参数。返回 Some 时，运行时用该文本作为工具结果。
 #[async_trait::async_trait]
 pub trait BeforeToolCallback: Send + Sync {
     async fn call(&self, context: &ExecutionContext, tool_call: ToolCallView<'_>)
     -> Option<String>;
 }
 
+// 后置回调接收当前结果。返回 Some 可替换状态和内容，供后续回调及会话记录使用。
 #[async_trait::async_trait]
 pub trait AfterToolCallback: Send + Sync {
     async fn call(
@@ -31,6 +35,7 @@ pub trait AfterToolCallback: Send + Sync {
     ) -> Option<(ToolResultStatus, String)>;
 }
 
+// 完成回调借用执行上下文，可以读取最终答复和历史来做记忆提取等收尾工作。
 #[async_trait::async_trait]
 pub trait AfterRunCallback: Send + Sync {
     async fn call(&self, context: &ExecutionContext);

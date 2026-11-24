@@ -1,3 +1,5 @@
+//! 定义统一的文件读取工具接口，包括文件路径和可选的检索问题。
+
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;

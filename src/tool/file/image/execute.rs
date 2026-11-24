@@ -1,3 +1,5 @@
+//! 读取本地图像，构造含图像数据的模型输入，并返回模型给出的分析文本。
+
 use std::{fs, path::Path};
 
 use async_openai::types::chat::{
@@ -45,7 +47,7 @@ pub async fn analyze_image(file_path: &str, query: &str, model: &str) -> anyhow:
         .max_tokens(1024u32)
         .build()?;
 
-    let cilent = async_openai::Client::new();
+    let cilent = crate::llm::client();
     let response = cilent.chat().create(request).await?;
 
     response

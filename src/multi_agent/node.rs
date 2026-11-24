@@ -1,3 +1,5 @@
+//! 用统一接口抽象可执行节点，为具体 Agent 提供名称包装和工作流组合入口。
+
 use async_trait::async_trait;
 
 use crate::agent::{

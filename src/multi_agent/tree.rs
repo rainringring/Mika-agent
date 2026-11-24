@@ -1,3 +1,4 @@
+//! 将树形 Agent 配置转换为有名称的路由节点，根据父子关系配置允许的转交目标。
 //! Build a transfer workflow from an owned tree of agents.
 //! An owned tree makes multiple parents and reference cycles impossible.
 use super::{AgentNode, NamedAgent, TransferWorkflow};

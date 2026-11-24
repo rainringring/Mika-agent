@@ -1,3 +1,5 @@
+//! 通过 MCP 提供维基百科摘要查询，并把远程返回的数据整理成工具结果。
+
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,

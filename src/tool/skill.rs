@@ -1,3 +1,5 @@
+//! 向 Agent 提供技能列表和技能内容读取工具，根据调用按需加载技能正文。
+
 use std::{
     collections::BTreeMap,
     fs,

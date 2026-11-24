@@ -1,3 +1,5 @@
+//! 接收 Bash 命令和执行参数，把运行交给代码执行器，再将退出状态及输出返回给 Agent。
+
 use std::sync::Arc;
 
 use crate::agent::ExecutionContext;

@@ -1,3 +1,5 @@
+//! 依照当前问题查找相关长期记忆，把命中的记录作为补充指令加入模型请求。
+
 use crate::{
     agent::{
         ContentItem, ExecutionContext,

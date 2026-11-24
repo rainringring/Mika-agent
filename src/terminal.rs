@@ -1,3 +1,4 @@
+//! 运行终端聊天循环，接受用户输入与审批选择，并在控制台显示结果和 token 用量。
 //! Interactive terminal entry point shared by the application and workflow demos.
 mod commands;
 mod input;

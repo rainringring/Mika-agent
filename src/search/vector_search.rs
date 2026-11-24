@@ -1,3 +1,5 @@
+//! 比较查询与文本向量的余弦相似度，按分数保留最相关的若干文本。
+
 use std::collections::BinaryHeap;
 
 use crate::{

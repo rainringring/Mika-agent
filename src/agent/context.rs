@@ -1,3 +1,5 @@
+//! 保存一次执行的会话、步骤和 token 用量，并通过观察器向调用方发布进度。
+
 use std::{fmt, sync::Arc};
 
 use serde::Serialize;
@@ -8,6 +10,7 @@ use crate::{
     session::model::{Session, State},
 };
 
+// 一条更新只携带当前通知所需的数据。文本和事件通过引用交给同步观察器，随后仍由执行上下文负责保存正式事件。
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TurnUpdate<'a> {
@@ -23,6 +26,7 @@ pub enum TurnUpdate<'a> {
     Retrying {
         agent: &'a str,
     },
+    // 这是桌面后端刷新等待时限的内部信号。Serde 跳过该变体，界面只接收面向展示的事件。
     #[serde(skip)]
     FileWritePayload,
     Text {
@@ -36,6 +40,7 @@ pub enum TurnUpdate<'a> {
 
 type UpdateHandler = dyn Fn(TurnUpdate<'_>) + Send + Sync;
 
+// Arc 允许在复制执行上下文时共享同一个处理函数。包装后的闭包接收任意生命周期的临时更新。
 #[derive(Clone)]
 pub struct TurnObserver(Arc<UpdateHandler>);
 
@@ -51,6 +56,7 @@ impl fmt::Debug for TurnObserver {
     }
 }
 
+// 这里累计模型服务报告的用量。每次响应中的总量和输入、输出计数分别累加。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TokenUsage {
     pub prompt_tokens: u32,
@@ -88,6 +94,7 @@ impl ExecutionContext {
         }
     }
 
+    // 先借用 event 通知观察器，再把 event 的所有权移进会话历史。
     pub fn add_event(&mut self, event: Event) {
         self.notify(TurnUpdate::Event { event: &event });
         self.session.events.push(event);

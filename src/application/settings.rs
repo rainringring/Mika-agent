@@ -1,3 +1,5 @@
+//! 定义桌面可配置功能和推理档位，并把档位映射到具体模型请求参数。
+
 use serde::{Deserialize, Serialize};
 
 use super::PermissionMode;

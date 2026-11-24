@@ -1,3 +1,5 @@
+//! 将执行事件整理为长期记忆，负责结构化提取、去重、索引和相似记录查询。
+
 use crate::{
     agent::{ContentItem, Event},
     knowledge_base::embed::{embed_text, local_embedding},
@@ -51,6 +53,7 @@ impl TaskMemoryManager {
             .await
             .map_err(|err| anyhow::anyhow!("memory embedding failed: {err:#}"))?;
 
+        // 先按向量相似度筛出潜在重复项，再交给模型判断这些记录是否描述同一经验。
         let candidates: Vec<TaskMemory> = self
             .store
             .query(&embedding, DUPLICATE_CHECK_TOP_K)?
@@ -92,6 +95,7 @@ impl TaskMemoryManager {
         embed_text(text, &self.embedding_model).await
     }
 
+    // 由模型从这些事件抽取结构化 TaskMemory，后续去重和索引再使用返回的字段。
     async fn extract_memory(&self, execution_history: &str) -> anyhow::Result<TaskMemory> {
         let prompt =
             TASK_MEMORY_EXTRACTION_PROMPT.replace("{execution_history}", execution_history);

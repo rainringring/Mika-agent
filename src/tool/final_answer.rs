@@ -1,3 +1,5 @@
+//! 将通过类型校验的 JSON 值标记为 Agent 的结构化最终回答。
+
 use std::marker::PhantomData;
 
 use schemars::JsonSchema;

@@ -1,3 +1,5 @@
+//! 提供限制在所选工作区内的路径解析和工具包装，并统一暴露文件导入与撤回接口。
+
 use std::{
     fs,
     path::{Component, Path, PathBuf},
@@ -141,6 +143,7 @@ impl Workspace {
         Ok(self.root.join(path))
     }
 
+    // 用规范化路径验证实际的落点。删除路径还需关注链接或重解析点指向何处。
     fn resolve(&self, value: &str, for_delete: bool) -> anyhow::Result<PathBuf> {
         let supplied = self.candidate(value)?;
         let resolved = supplied.canonicalize().context("无法打开指定路径")?;

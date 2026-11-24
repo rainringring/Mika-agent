@@ -1,3 +1,5 @@
+//! 定义任务内容和待办、进行中、已完成三种状态，并将任务格式化为清单。
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;

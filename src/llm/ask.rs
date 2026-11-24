@@ -1,3 +1,5 @@
+//! 发出独立的结构化模型请求，利用 Rust 类型生成 schema，再解析服务返回的 JSON。
+
 use anyhow::Context;
 use async_openai::{
     error::OpenAIError,
@@ -13,8 +15,9 @@ pub async fn ask<T>(model: &str, prompt: &str) -> anyhow::Result<T>
 where
     T: schemars::JsonSchema + DeserializeOwned,
 {
-    let client = async_openai::Client::new();
+    let client = super::client();
 
+    // 根据目标 Rust 类型生成字段约束，再把约束附到提示词里。
     let schema = serde_json::to_value(schemars::schema_for!(T))?;
 
     let messages: Vec<ChatCompletionRequestMessage> = vec![
@@ -54,6 +57,7 @@ where
         .content
         .ok_or_else(|| anyhow::anyhow!("LLM returned empty content"))?;
 
+    // 由 Serde 按目标类型解析，字段缺失或类型不符时在这里返回错误。
     serde_json::from_str(&content).with_context(|| format!("failed to parse LLM output: {content}"))
 }
 

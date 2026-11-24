@@ -1,9 +1,12 @@
+//! 定义加载、创建和保存会话的接口，并提供以会话 ID 为键的内存实现。
+
 use std::{collections::HashMap, sync::Mutex};
 
 use anyhow::Ok;
 
 use crate::session::model::Session;
 
+// Agent 通过这个契约读写会话。内存实现和其他存储实现可以由同一个运行入口使用。
 #[async_trait::async_trait]
 pub trait SessionManager: Send + Sync {
     async fn creat(&self, session_id: &str, user_id: Option<&str>) -> anyhow::Result<Session>;

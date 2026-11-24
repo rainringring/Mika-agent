@@ -1,3 +1,5 @@
+//! 用 SQLite 记录工作区文件操作的前后状态，处理逐次撤回和未完成记录的恢复。
+
 use std::{
     fs::{self, File},
     io::{self, Read},
@@ -157,6 +159,7 @@ pub(super) fn delete(workspace: &Workspace, path: &Path) -> anyhow::Result<Strin
     Ok(format!("已删除工作区文件 {}", relative.display()))
 }
 
+// 核对界面提供的记录 ID 和当前文件指纹，确保撤回命中用户看到的操作，并保护后续外部修改。
 pub(super) fn revert(workspace: &Workspace, expected_id: &str) -> anyhow::Result<()> {
     let db = workspace
         .undo_db
@@ -276,6 +279,7 @@ fn clear_entry(
     Ok(())
 }
 
+// 对照操作前内容和操作后指纹，判断未完成的日志应清理还是标记为已落盘。
 fn reconcile(workspace: &Workspace, connection: &Connection) -> anyhow::Result<()> {
     let Some(entry) = head(connection, false)? else {
         return Ok(());

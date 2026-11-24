@@ -1,3 +1,5 @@
+//! 把用户请求的应用名解析为启动目标，并在实际启动前重新核对审批时记录的目标。
+
 use std::path::Path;
 
 use anyhow::{Context, ensure};

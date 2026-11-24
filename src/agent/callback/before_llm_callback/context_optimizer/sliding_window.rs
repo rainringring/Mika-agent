@@ -1,3 +1,5 @@
+//! 保留最近一段请求历史，按内容边界调整截取位置，维持工具调用和工具结果成对出现。
+
 use crate::agent::{ContentItem, llm_request::LlmRequest};
 
 use super::find_safe_start;

@@ -1,3 +1,5 @@
+//! 为工具标注操作影响，并用会话的权限和撤回要求决定执行、确认或拒绝。
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -74,6 +76,7 @@ impl DesktopPolicy {
         }
     }
 
+    // 将有权使用的工具交给模型，每项工具再通过统一包装决定确认要求和执行前检查。
     pub(super) fn apply(self, tools: ToolBox) -> ToolBox {
         tools
             .into_iter()

@@ -1,3 +1,5 @@
+//! 将模型工具和消息链接接到系统默认浏览器，集中处理网址检查与 Windows 打开操作。
+
 use std::ffi::OsStr;
 
 use anyhow::{Context, ensure};

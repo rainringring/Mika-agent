@@ -1,3 +1,5 @@
+//! 定义工具审批暂停与恢复时使用的数据，分别保存待确认调用和用户决定。
+
 use serde::{Deserialize, Serialize};
 
 use crate::agent::event::ToolCall;

@@ -1,8 +1,11 @@
+//! 扫描技能目录，解析 SKILL.md 的头部元数据，并为模型生成可用技能索引。
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
 
+// 扫描时先收集技能名称、描述和路径，供生成技能索引。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkillInfo {
     pub name: String,

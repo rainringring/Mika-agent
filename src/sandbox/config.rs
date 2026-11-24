@@ -1,3 +1,5 @@
+//! 从环境变量解析代码执行模式、工作区和可选目录，使读取配置的逻辑可独立测试。
+
 use std::path::PathBuf;
 
 pub const CODE_EXECUTION_ENV: &str = "CODE_EXECUTION";

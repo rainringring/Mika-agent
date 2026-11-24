@@ -1,9 +1,12 @@
+//! 初始化 Windows 桌面程序。这里加载配置、打开本地存储，并向 Tauri 注册命令。
+
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app_launch;
 mod browser;
 mod commands;
 mod host_shell;
+mod model_connection;
 mod storage;
 mod verification;
 
@@ -69,6 +72,7 @@ fn main() -> anyhow::Result<()> {
             commands::sessions::open_session,
             commands::sessions::delete_session,
             commands::preferences::save_features,
+            commands::preferences::save_model_connection,
             commands::preferences::save_session_preferences,
             commands::preferences::choose_skills_directory,
             commands::workspace::choose_attachments,

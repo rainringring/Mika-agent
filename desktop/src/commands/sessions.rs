@@ -1,3 +1,5 @@
+//! 处理工作区选择与会话的新建、切换和删除，并载入当前会话的运行状态。
+
 use super::{AppState, Desktop, Snapshot, storage_error, workspace::pick_folder};
 use crate::storage::Conversation;
 use std::path::PathBuf;

@@ -1,9 +1,12 @@
+//! 定义所有 Agent 工具共用的接口，包括模型可见的描述、运行入口与确认流程。
+
 use anyhow::Ok;
 use async_openai::types::chat::{ChatCompletionTool, ChatCompletionTools, FunctionObjectArgs};
 use serde_json::Value;
 
 use crate::agent::ExecutionContext;
 
+// 一个工具用名称和 JSON Schema 告诉模型怎样调用，并用 execute 承接通过确认的执行请求。
 #[async_trait::async_trait]
 pub trait Tool: Send + Sync {
     fn name(&self) -> &str;

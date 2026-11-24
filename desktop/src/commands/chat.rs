@@ -1,3 +1,5 @@
+//! 处理发送、编辑、停止和审批续跑。运行期间把 Agent 通知转发给界面，并保存本轮结果。
+
 use super::{Active, Desktop, RunningTurn, Snapshot, storage_error};
 use crate::{
     storage::{ATTACHMENT_NOTE, Conversation, show_user_text},
@@ -34,10 +36,8 @@ pub async fn send_turn(
     if input.trim().is_empty() || input.chars().count() > 24_000 {
         return Err("请输入 1 至 24,000 个字符。".into());
     }
-    if !desktop.credentials_ready() {
-        return Err("请先配置模型 API 密钥。".into());
-    }
     let mut state = desktop.lock()?;
+    let model_api = desktop.model_api(&state.settings)?;
     let active = state.active.as_ref().ok_or("请先选择工作区。")?;
     if active.conversation.approval_id.is_some() {
         return Err("请先处理工具审批。".into());
@@ -88,6 +88,7 @@ pub async fn send_turn(
     run(
         &desktop,
         active,
+        model_api,
         Some(TurnInput {
             original: &input,
             prompt: &prompt,
@@ -162,6 +163,7 @@ pub async fn confirm_turn(
     on_update: Channel<Value>,
 ) -> Result<Snapshot, String> {
     let mut state = desktop.lock()?;
+    let model_api = desktop.model_api(&state.settings)?;
     let active = state.active.as_mut().ok_or("请先选择工作区。")?;
     let timeout = Duration::from_secs(active.preferences.reasoning.timeout_seconds());
     if active.conversation.approval_id.as_deref() != Some(&approval_id) {
@@ -184,6 +186,7 @@ pub async fn confirm_turn(
     run(
         &desktop,
         active,
+        model_api,
         None,
         Some(confirmations),
         on_update,
@@ -194,6 +197,7 @@ pub async fn confirm_turn(
     desktop.view(&state)
 }
 
+// 每个待审批调用都必须对应一条决定。以调用 ID 匹配，避免确认错条目或重复使用决定。
 fn validate_decisions(
     pending: &[PendingToolCall],
     decisions: Vec<Decision>,
@@ -256,6 +260,7 @@ async fn run_with_deadline<F: Future>(
     observed: &SyncMutex<ObservedTurn>,
 ) -> Result<F::Output, TurnDeadlineReached> {
     let mut deadline = Instant::now() + timeout;
+    // 后续即使持续收到参数，软截止时间也最多延长到此时刻。
     let hard_deadline = deadline + timeout.min(MAX_FILE_PAYLOAD_EXTENSION);
     let mut operation = std::pin::pin!(operation);
     loop {
@@ -274,6 +279,7 @@ async fn run_with_deadline<F: Future>(
 async fn run(
     desktop: &Desktop,
     active: &mut Active,
+    model_api: Option<mika::llm::ModelApi>,
     input: Option<TurnInput<'_>>,
     confirmations: Option<Vec<ToolConfirmation>>,
     on_update: Channel<Value>,
@@ -338,6 +344,7 @@ async fn run(
     let progress = observed.clone();
     let original = input.map(|input| input.original.to_owned());
     let file_scope = active.file_scope.clone();
+    // 先在后端保存事件和临时文字，再向 WebView 通知。这样中断后仍能恢复已接收的信息。
     let observer = TurnObserver::new(move |update| {
         if let Ok(mut progress) = progress.lock() {
             match update {
@@ -363,6 +370,7 @@ async fn run(
                 }
             }
         }
+        // 这个信号用于桌面后端计时，到这里即可结束处理。
         if matches!(update, TurnUpdate::FileWritePayload) {
             return;
         }
@@ -386,12 +394,19 @@ async fn run(
             let _ = on_update.send(serde_json::json!({"type": "undo", "action": action}));
         }
     });
-    let operation = team.runner.run_observed(
-        &active.conversation.session.session_id,
-        input.map(|input| input.prompt),
-        confirmations,
-        Some(observer),
-    );
+    let uses_saved_connection = model_api.is_some();
+    let operation = async {
+        let workflow = team.runner.run_observed(
+            &active.conversation.session.session_id,
+            input.map(|input| input.prompt),
+            confirmations,
+            Some(observer),
+        );
+        match model_api {
+            Some(api) => api.scope(workflow).await,
+            None => workflow.await,
+        }
+    };
     let outcome = tokio::select! {
         biased;
         outcome = run_with_deadline(operation, timeout, &observed) => Some(outcome),
@@ -450,7 +465,11 @@ async fn run(
                 interrupted
             } else {
                 let error = if let Some(Ok(Err(error))) = outcome {
-                    eprintln!("Agent workflow failed: {error:#}");
+                    if uses_saved_connection {
+                        eprintln!("Agent workflow failed with the saved model connection.");
+                    } else {
+                        eprintln!("Agent workflow failed: {error:#}");
+                    }
                     if error.is::<mika::llm::stream::OutputLimitReached>() {
                         "模型输出达到长度上限，长文件未完整生成。可以缩小范围或拆分文件后继续。"
                     } else if error.is::<mika::agent::runtime::StepLimitReached>() {

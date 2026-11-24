@@ -1,3 +1,5 @@
+//! 逐项检查 ZIP 归档路径和资源用量，再将允许的条目解压到目标目录。
+
 use std::{fs, io, path::Path, path::PathBuf};
 
 pub fn unzip(zip_path: &str, extract_to: Option<&str>) -> anyhow::Result<String> {

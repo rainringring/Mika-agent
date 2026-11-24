@@ -1,3 +1,5 @@
+//! 接收模型对当前任务的反思内容，把反思作为工具交互纳入后续执行历史。
+
 use anyhow::{Context, Ok};
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};

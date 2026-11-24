@@ -1,3 +1,5 @@
+//! 接收模型生成的 Python 代码，通过沙箱执行器运行并返回捕获的执行结果。
+
 use std::sync::Arc;
 
 use crate::{agent::ExecutionContext, sandbox::CodeExecutor, tool::tool::Tool};

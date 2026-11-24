@@ -1,3 +1,5 @@
+//! 让节点按顺序接续同一执行上下文，并在需要审批或转交时向调用方返回。
+
 use std::sync::Arc;
 
 use async_trait::async_trait;

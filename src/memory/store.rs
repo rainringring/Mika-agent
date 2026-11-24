@@ -1,3 +1,5 @@
+//! 用 SQLite 存储任务记忆与用于检索的向量数据，并按相似度返回命中的记录。
+
 use std::sync::Mutex;
 
 use rusqlite::Connection;

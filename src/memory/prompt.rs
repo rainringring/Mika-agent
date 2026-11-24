@@ -1,3 +1,5 @@
+//! 保存长期记忆提取与去重使用的模型提示语，由记忆管理器填入具体记录。
+
 pub const TASK_MEMORY_EXTRACTION_PROMPT: &str = r#"You are analyzing an agent's problem-solving record to extract a learning record.
 
 Analyze the following execution history:

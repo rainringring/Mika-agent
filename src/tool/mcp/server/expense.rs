@@ -1,3 +1,5 @@
+//! 把费用接口包装成 MCP 工具，定义模型可见的输入结构及 HTTP 请求。
+
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,

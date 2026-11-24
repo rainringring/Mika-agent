@@ -1,3 +1,5 @@
+//! 把获准的宿主工具映射成沙箱里可调用的 Python 函数，并分发沙箱发来的工具请求。
+
 use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;

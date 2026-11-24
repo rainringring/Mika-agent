@@ -1,3 +1,5 @@
+//! 连接 Agent 核心与具体应用，集中暴露团队配置、权限、文件意图和工作区操作。
+
 pub mod file_intent;
 mod policy;
 mod settings;

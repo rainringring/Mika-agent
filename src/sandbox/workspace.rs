@@ -1,3 +1,5 @@
+//! 为沙箱文件操作提供经过检查的相对路径类型，统一约束容器工作区内的目标。
+
 use std::path::{Component, Path, PathBuf};
 
 use crate::sandbox::SandboxError;

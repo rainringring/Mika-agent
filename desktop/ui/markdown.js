@@ -1,5 +1,6 @@
 "use strict";
 
+// 渲染会话消息时关闭原生 HTML。网页链接经过应用统一处理，图片标记回落为文本。
 const markdown = window.markdownit({ html: false, breaks: true, linkify: true });
 markdown.validateLink = url => /^https:\/\//i.test(url);
 markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => {
@@ -10,6 +11,7 @@ markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => 
 };
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
 
+// 用 KaTeX 渲染公式并限制其展开。解析失败或公式超限时保留可读的公式源码。
 markdown.use(window.mdItPluginTex.tex, {
   delimiters: "all",
   mathFence: true,

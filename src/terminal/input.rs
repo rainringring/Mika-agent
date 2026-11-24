@@ -1,3 +1,5 @@
+//! 处理终端输入合并、输入文本整理和交互式确认。
+
 use std::io::{self, BufRead, IsTerminal, Write};
 
 use crate::agent::confirmation::{PendingToolCall, ToolConfirmation};

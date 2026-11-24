@@ -1,3 +1,5 @@
+//! 解析模型生成的任务列表，将每项任务的文字和状态格式化为工具结果。
+
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 

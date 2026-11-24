@@ -1,3 +1,5 @@
+//! 构造并管理 Podman 容器，转发 Python 与 Bash 执行请求，并按配置设置资源限制和目录挂载。
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -71,6 +73,7 @@ impl PodmanConfig {
     }
 }
 
+// 镜像给出容器内的软件，运行参数另外施加资源、挂载、网络和权限边界。
 pub fn build_run_args(cfg: &PodmanConfig, name: &str, runtime_dir: &Path) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "run".into(),
@@ -267,6 +270,7 @@ impl PodmanSandbox {
             Some(parent) => tempfile::tempdir_in(parent)?,
             None => tempfile::tempdir()?,
         };
+        // 启动前把内嵌运行器写到临时目录。容器启动参数会将该目录只读挂载到 /opt/agent。
         std::fs::write(runtime_dir.path().join("runner.py"), RUNNER_PY)?;
 
         let args = build_run_args(&cfg, &name, runtime_dir.path());

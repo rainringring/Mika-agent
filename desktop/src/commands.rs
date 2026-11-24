@@ -1,3 +1,5 @@
+//! 持有桌面会话和当前执行的共享状态，并把内部数据映射成 WebView 使用的快照。
+
 pub(crate) mod chat;
 pub(crate) mod preferences;
 pub(crate) mod sessions;
@@ -80,8 +82,12 @@ impl Desktop {
             .map_err(|_| "当前操作正在执行，请稍候。".into())
     }
 
-    fn credentials_ready(&self) -> bool {
-        !self.config_error && has_env("OPENAI_API_KEY")
+    fn model_api(&self, settings: &Settings) -> Result<Option<mika::llm::ModelApi>, String> {
+        match &settings.model_connection {
+            Some(saved) => saved.client().map(Some),
+            None if !self.config_error && has_env("OPENAI_API_KEY") => Ok(None),
+            None => Err("请在设置中配置模型 API 密钥。".into()),
+        }
     }
 
     fn skills_directory(&self, settings: &Settings) -> PathBuf {
@@ -114,6 +120,7 @@ impl Desktop {
             ..settings.features
         };
         let mut file_scope = None;
+        let model = crate::model_connection::model_name(settings.model_connection.as_ref());
         let team = if let Ok(scope) = self.scope(&workspace) {
             let private_directory = self
                 .store
@@ -129,6 +136,7 @@ impl Desktop {
             let team = Team::for_desktop(
                 scope,
                 DesktopProfile {
+                    model: &model,
                     private_directory: &private_directory,
                     session_id: &conversation.session.session_id,
                     skills_directory: &skills_directory,
@@ -186,15 +194,17 @@ impl Desktop {
     }
 
     fn view(&self, state: &AppState) -> Result<Snapshot, String> {
+        let saved = state.settings.model_connection.as_ref();
+        let model_connection = crate::model_connection::ModelConnectionView::from_saved(saved);
         Ok(Snapshot {
-            config_dir: self.config_dir.display().to_string(),
             config_error: self.config_error,
-            credentials_ready: self.credentials_ready(),
-            audio_configured: has_env("AUDIO_MODEL"),
-            reasoning_supported: supports_reasoning_levels(
-                &std::env::var("AGENT_MODEL")
-                    .unwrap_or_else(|_| mika::constant::DEEPSEEK_FLASH_4_1.into()),
+            credentials_ready: saved.map_or_else(
+                || !self.config_error && has_env("OPENAI_API_KEY"),
+                |saved| saved.credentials_ready(),
             ),
+            audio_configured: has_env("AUDIO_MODEL"),
+            reasoning_supported: supports_reasoning_levels(&model_connection.model),
+            model_connection,
             features: state.settings.features,
             skills_directory: self.skills_directory(&state.settings).display().to_string(),
             sessions: self.store.list().map_err(storage_error)?,
@@ -304,11 +314,11 @@ impl Desktop {
 
 #[derive(Serialize)]
 pub struct Snapshot {
-    config_dir: String,
     config_error: bool,
     credentials_ready: bool,
     audio_configured: bool,
     reasoning_supported: bool,
+    model_connection: crate::model_connection::ModelConnectionView,
     features: DesktopFeatures,
     skills_directory: String,
     sessions: Vec<SessionSummary>,

@@ -1,3 +1,5 @@
+//! 声明模型看到的计算器工具名称、说明和参数约束。
+
 use async_openai::types::chat::{ChatCompletionTool, ChatCompletionTools, FunctionObjectArgs};
 use serde_json::json;
 

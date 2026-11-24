@@ -1,3 +1,5 @@
+//! 管理到 MCP 子进程的连接，列出服务工具并转发工具调用。
+
 use anyhow::Result;
 use rmcp::model::{CallToolRequestParams, Tool};
 use rmcp::service::{RoleClient, RunningService};
@@ -46,6 +48,7 @@ impl McpClient {
         Self::connect_process(command).await
     }
 
+    // MCP 客户端通过子进程的标准输入输出交换消息，rmcp 在连接时完成协议初始化。
     async fn connect_process(command: Command) -> Result<Self> {
         let service = ().serve(TokioChildProcess::new(command)?).await?;
         Ok(Self { service })

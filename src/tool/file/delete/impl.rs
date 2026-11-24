@@ -1,3 +1,5 @@
+//! 实现删除文件工具的参数、确认提示和执行逻辑。桌面环境可通过工作区包装接管落盘。
+
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;

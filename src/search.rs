@@ -1,3 +1,5 @@
+//! 组织文本切块、向量化和相似度排序，为检索与记忆模块提供共享能力。
+
 pub mod chunking;
 pub mod embedding;
 pub mod vector_search;

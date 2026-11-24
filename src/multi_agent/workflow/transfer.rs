@@ -1,3 +1,5 @@
+//! 根据 Agent 请求的目标名称转交控制权，限制跳转次数并保存续跑位置。
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -36,6 +38,7 @@ impl AgentNode for TransferWorkflow {
         if !names.contains(self.entry.as_str()) {
             anyhow::bail!("transfer workflow entry '{}' is not registered", self.entry);
         }
+        // 在会话状态里为工作流保存当前节点和转交次数，让审批后的续跑从暂停位置接上。
         let active_key = format!("workflow:{}:active", self.name);
         let count_key = format!("workflow:{}:transfers", self.name);
         let mut active = context

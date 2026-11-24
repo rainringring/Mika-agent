@@ -1,3 +1,4 @@
+//! 负责从会话恢复执行上下文、接入用户消息或审批，并启动组装好的工作流。
 //! Session-aware entry point for reusable multi-agent workflows.
 use super::AgentNode;
 use crate::{

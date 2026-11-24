@@ -1,3 +1,5 @@
+//! 执行普通文本 Agent 循环。每次迭代整理模型输入，再处理回复、工具调用或流程转交。
+
 mod act;
 mod messages;
 #[cfg(test)]
@@ -78,8 +80,7 @@ impl Agent {
 
     /// Continue an existing conversation, retaining its events and state.
     pub async fn run_in_context(&self, context: ExecutionContext) -> anyhow::Result<AgentResult> {
-        self.run_with_client(context, &async_openai::Client::new())
-            .await
+        self.run_with_client(context, &crate::llm::client()).await
     }
 
     async fn run_with_client(
@@ -130,8 +131,10 @@ impl Agent {
                 .build()? }));
         }
 
+        // 这项预算用于单次响应。遇到流式长度上限时，循环可以改用配置好的较大预算。
         let mut output_tokens = self.max_output_tokens;
         loop {
+            // 工具等待审批时保存当前步骤并把控制权交回调用方。下一次带审批结果进入时再继续执行。
             if context.state_mut().contains_key("pending_tool_calls")
                 && !context.state_mut().contains_key("tool_confirmations")
             {
@@ -185,6 +188,7 @@ impl Agent {
                 self.session_manager.save(context.session.clone()).await?;
                 return Err(StepLimitReached(self.max_steps).into());
             }
+            // 直接工具调用、流式请求与普通请求最终汇入同一响应结构，后续统一处理用量、文本和工具调用。
             let StreamedCompletion {
                 content,
                 tool_calls,
@@ -358,6 +362,7 @@ impl Agent {
         output: String,
     ) -> anyhow::Result<AgentResult> {
         context.final_result = Some(output.clone());
+        // 先保存会话，再顺序等待完成回调，最后把执行结果交还给调用方。
         self.session_manager.save(context.session.clone()).await?;
         for callback in &self.after_run_callbacks {
             callback.call(&context).await;
@@ -398,6 +403,7 @@ impl Agent {
                 .session
                 .events
                 .iter()
+                // 把每条 Event 的内容克隆到同一列表，前置回调就能独立整理本次请求。
                 .flat_map(|ev| ev.content.iter().cloned())
                 .collect(),
         };

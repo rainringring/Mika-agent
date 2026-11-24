@@ -1,3 +1,5 @@
+//! 按运行环境、会话配置和已启用能力组装 Agent、工具及多 Agent 工作流。
+
 use std::{path::Path, sync::Arc, time::Duration};
 
 use chrono::Local;
@@ -48,6 +50,7 @@ pub struct Team {
 }
 
 pub struct DesktopProfile<'a> {
+    pub model: &'a str,
     pub private_directory: &'a Path,
     pub session_id: &'a str,
     pub skills_directory: &'a Path,
@@ -81,7 +84,12 @@ impl Team {
         mut profile: Option<DesktopProfile<'_>>,
     ) -> anyhow::Result<Self> {
         let mut unavailable = Vec::new();
-        let model = std::env::var("AGENT_MODEL").unwrap_or_else(|_| DEEPSEEK_FLASH_4_1.into());
+        let model = profile
+            .as_ref()
+            .map(|profile| profile.model.to_owned())
+            .unwrap_or_else(|| {
+                std::env::var("AGENT_MODEL").unwrap_or_else(|_| DEEPSEEK_FLASH_4_1.into())
+            });
         let permission = profile
             .as_ref()
             .map(|profile| profile.features.permission)

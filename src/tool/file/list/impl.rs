@@ -1,3 +1,5 @@
+//! 定义目录列表的参数和调用入口，将读取目录的任务交给对应实现。
+
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;

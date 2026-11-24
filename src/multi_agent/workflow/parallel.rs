@@ -1,3 +1,5 @@
+//! 为并行节点复制起始上下文，执行后合并新增事件和各分支新增的用量。
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -30,6 +32,7 @@ impl AgentNode for ParallelWorkflow {
         if let Some(input) = input {
             push_user_message(&mut context, &input);
         }
+        // 以起始事件数和用量为基线，汇总每条分支新增的数据，避免多次计入共享历史。
         let base_len = context.session.events.len();
         let results = futures::future::try_join_all(
             self.nodes

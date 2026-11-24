@@ -12,7 +12,9 @@ Agent 使用 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY` 连接兼容 Chat Completion
 cargo run --locked --manifest-path desktop/Cargo.toml --target-dir target
 ```
 
-桌面版从 `%APPDATA%\local.rustagent.desktop\.env` 读取配置，修改后重启应用。首次可手动创建此目录和文件。开发构建在该文件缺失时会读取项目根目录的 `.env`。配置示例中的地址和密钥请替换为实际值。
+打开「设置 → 模型连接」，填入 API 基础地址、模型名称和 API 密钥，再点击「保存模型配置」。模型配置对后续请求立即生效。Windows 会用当前用户的 DPAPI 加密保存密钥。功能开关使用「保存功能设置」。
+
+桌面版也支持从 `%APPDATA%\local.rustagent.desktop\.env` 读取环境配置，修改文件后需重启应用。开发构建在该文件缺失时会读取项目根目录的 `.env`。「移除已保存密钥，改用环境配置」可切回这套来源。
 
 ```dotenv
 OPENAI_BASE_URL=https://api.deepseek.com/v1

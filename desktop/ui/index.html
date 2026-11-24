@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
+<!-- WebView 的主页面骨架。主要控件通过 id 交给 app.js 绑定，渲染与交互在独立资源中实现。 -->
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -145,12 +146,30 @@
     </div>
   </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
-    <form id="settings-form">
+    <div class="settings-panel">
       <header class="settings-heading">
         <h2 id="settings-title">设置</h2>
         <button id="close-settings" type="button">关闭</button>
       </header>
+      <p id="settings-error" class="error settings-feedback" role="alert" hidden></p>
       <div class="settings-content">
+        <form id="model-connection-form" class="model-settings" autocomplete="off" aria-labelledby="model-settings-title">
+          <div class="model-settings-heading">
+            <h3 id="model-settings-title">模型连接</h3>
+            <small id="model-connection-status" class="muted" role="status"></small>
+          </div>
+          <label for="model-base-url">API 基础地址</label>
+          <input id="model-base-url" type="url" maxlength="2048" placeholder="https://api.deepseek.com/v1" spellcheck="false">
+          <label for="model-name">模型名称</label>
+          <input id="model-name" type="text" maxlength="200" spellcheck="false">
+          <label for="model-api-key">API 密钥</label>
+          <input id="model-api-key" type="password" maxlength="4096" autocomplete="off" spellcheck="false">
+          <div class="model-settings-actions">
+            <button id="save-model-connection" class="primary" type="submit">保存模型配置</button>
+            <button id="use-environment" type="button" hidden>移除已保存密钥，改用环境配置</button>
+          </div>
+        </form>
+        <form id="settings-form">
         <section class="skills-path">
           <h3>当前会话工具</h3>
           <p class="muted">文件工具以所选工作区为根目录。读取的内容可能发送给配置的模型。</p>
@@ -176,12 +195,13 @@
           <span><strong>音频分析</strong><small id="audio-detail">启用后可在审批通过时把音频发给配置的模型。</small></span>
           <input id="feature-audio" name="audio" type="checkbox" aria-label="音频分析">
         </div>
-        <p id="settings-error" class="error" role="alert" hidden></p>
+        </form>
       </div>
       <footer class="settings-footer">
-        <button id="save-settings" class="primary" type="submit">保存设置</button>
+        <small id="feature-settings-status" class="muted" role="status"></small>
+        <button id="save-settings" class="primary" type="submit" form="settings-form">保存功能设置</button>
       </footer>
-    </form>
+    </div>
   </dialog>
 </body>
 </html>

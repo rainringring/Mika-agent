@@ -1,3 +1,5 @@
+//! 处理工具选择、调用记录、审批和执行。返回的工具结果会进入后续模型请求的历史。
+
 use std::collections::HashMap;
 
 use async_openai::types::chat::{
@@ -210,6 +212,7 @@ impl Agent {
 
             let arguments_value: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
 
+            // 只有配置的目标可以接收转交。先在会话状态里记录目标，再由工作流接管路由。
             if function_name == "transfer_to_agent" {
                 let target = arguments_value.get("agent_name").and_then(Value::as_str);
                 let valid =
@@ -276,6 +279,7 @@ impl Agent {
                 arguments: &arguments_value,
             };
 
+            // 前置回调可以提前提供结果。第一个 Some 生效，结果随后仍进入后置回调。
             let mut short_circuited = None;
             for callback in &self.before_tool_callbacks {
                 if let Some(result) = callback.call(context, view).await {

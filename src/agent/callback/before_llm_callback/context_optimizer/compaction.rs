@@ -1,3 +1,5 @@
+//! 用短摘要替换部分较早的工具负载，处理时关注成功写入回执、读取错误和来源等后续决策所需的数据。
+
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;

@@ -1,3 +1,5 @@
+//! 在 SQLite 中保存桌面设置和会话。序列化的会话包含 Agent 事件以及附件、审批和界面展示数据。
+
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
@@ -40,6 +42,8 @@ pub fn show_user_text(event: &mut Event, original: Option<&str>) {
 #[serde(default)]
 pub struct Settings {
     pub features: DesktopFeatures,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) model_connection: Option<crate::model_connection::StoredModelConnection>,
     pub skills_directory: Option<PathBuf>,
     pub last_workspace: Option<PathBuf>,
 }
@@ -100,6 +104,7 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl Conversation {
+    // 编辑已发送的消息时，以原消息之前的事件创建会话分支，之后用新文本重新运行。
     pub fn branch_before(&self, message_id: &str, preferences: SessionPreferences) -> Option<Self> {
         let position = self.session.events.iter().position(|event| {
             event.id == message_id
@@ -154,6 +159,7 @@ impl Conversation {
         })
     }
 
+    // 关闭中断前已发出但还缺少结果的工具调用，为下一轮恢复合法的消息顺序。
     pub fn clear_interrupted_calls(&mut self) {
         self.session.state.retain(|key, _| {
             !matches!(

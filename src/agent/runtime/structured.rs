@@ -1,3 +1,5 @@
+//! 运行需要返回指定 Rust 类型的 Agent。使用 final_answer 工具及 JSON 解析完成结构化输出。
+
 use async_openai::types::chat::{
     ChatCompletionMessageToolCalls, ChatCompletionToolChoiceOption, ChatCompletionTools,
     CreateChatCompletionRequestArgs, ToolChoiceOptions,
@@ -57,7 +59,7 @@ impl Agent {
             .map_err(|_| anyhow::anyhow!("invalid pending step count"))?;
         context.final_result = None;
 
-        let client = async_openai::Client::new();
+        let client = crate::llm::client();
 
         let mut tool_definitions: Vec<ChatCompletionTools> = self
             .toolbox

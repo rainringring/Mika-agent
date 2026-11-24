@@ -1,3 +1,5 @@
+//! 定义 Agent 的配置、运行状态和返回值，并提供链式配置方法。
+
 use std::sync::Arc;
 
 use crate::{
@@ -11,6 +13,7 @@ use crate::{
     tool::ToolBox,
 };
 
+// 状态由运行时返回给调用方，调用方据此决定收尾、等待确认或转交给另一个 Agent。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentStatus {
     Complete,
@@ -34,6 +37,7 @@ pub struct StructuredAgentResult<T> {
     pub pending_tool_calls: Vec<PendingToolCall>,
 }
 
+// Agent 持有可复用的配置与服务。每轮执行的步骤、事件和用量保存在 ExecutionContext。
 pub struct Agent {
     pub(super) name: String,
     pub(super) after_run_callbacks: Vec<Arc<dyn AfterRunCallback>>,

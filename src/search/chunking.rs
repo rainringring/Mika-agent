@@ -1,3 +1,6 @@
+//! 按 Unicode 字符边界将文本切成可重叠的短段，方便批量嵌入和检索。
+
+// 用字符边界切分文本，让中文等多字节字符保持完整。重叠部分为相邻片段保留上下文。
 pub fn fixed_length_chunking(text: &str, chunk_size: usize, overlap: usize) -> Vec<String> {
     if chunk_size == 0 {
         return Vec::new();

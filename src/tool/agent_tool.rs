@@ -1,3 +1,4 @@
+//! 将子 Agent 或工作流包装成协调者可调用的工具，在独立会话运行后返回文本结果，并按配置处理子流程审批。
 //! Expose an isolated child agent as a tool for a coordinating agent.
 use crate::{
     agent::{
@@ -81,6 +82,7 @@ impl Tool for AgentTool {
                 .ok_or_else(|| anyhow::anyhow!("request must be a non-empty string"))?
                 .to_owned()
         };
+        // 每次委派创建独立会话，子 Agent 依据传入的请求执行，并把结果作为工具文本返回给协调者。
         let session = format!("child-{}", uuid::Uuid::new_v4());
         let mut result = self.agent.run(Some(&request), &session, None).await?;
         let mut confirmation_rounds = 0;

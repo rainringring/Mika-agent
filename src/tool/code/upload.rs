@@ -1,3 +1,5 @@
+//! 检查可传入沙箱的宿主机文件，并把许可范围内的文件复制到沙箱工作区。
+
 use anyhow::Context;
 use async_trait::async_trait;
 use serde_json::{Value, json};

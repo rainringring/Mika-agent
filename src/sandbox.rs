@@ -1,3 +1,5 @@
+//! 汇总隔离执行接口、结果和错误类型，为 Python、Bash 与测试实现提供统一契约。
+
 pub mod bridge;
 pub mod config;
 pub mod podman;
