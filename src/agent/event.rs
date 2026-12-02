@@ -45,6 +45,8 @@ pub struct Event {
     pub timestamp: i64,
     pub author: String,
     pub content: Vec<ContentItem>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supplemental: bool,
 }
 
 impl Event {
@@ -59,6 +61,20 @@ impl Event {
             timestamp: chrono::Utc::now().timestamp(),
             author: author.into(),
             content,
+            supplemental: false,
         }
+    }
+
+    pub fn supplement(text: String) -> Self {
+        let mut event = Self::new(
+            "",
+            "user",
+            vec![ContentItem::Message {
+                role: "user".into(),
+                content: text,
+            }],
+        );
+        event.supplemental = true;
+        event
     }
 }

@@ -23,7 +23,7 @@ use std::{
     sync::Mutex as SyncMutex,
 };
 use tauri::State;
-use tokio::sync::{Mutex, MutexGuard, oneshot};
+use tokio::sync::{Mutex, MutexGuard, mpsc, oneshot};
 
 pub struct Desktop {
     config_dir: PathBuf,
@@ -37,6 +37,7 @@ struct RunningTurn {
     id: String,
     workspace: PathBuf,
     stop: oneshot::Sender<()>,
+    supplements: mpsc::Sender<Event>,
 }
 
 #[derive(Default)]

@@ -163,6 +163,7 @@ impl Agent {
             }
             context.notify(TurnUpdate::Step { agent: &self.name });
             self.resolve_confirmations(&mut context).await?;
+            context.apply_queued_supplements();
             if context.state_mut().contains_key("agent_transfer_to") {
                 return Ok(AgentResult {
                     output: None,
@@ -172,7 +173,9 @@ impl Agent {
                 });
             }
             if final_answer.is_none()
-                && let Some(output) = self.completed_tool_receipt(&context)
+                && let Some(output) = self
+                    .model_identity_reply(&context)
+                    .or_else(|| self.completed_tool_receipt(&context))
             {
                 context.add_event(Event::new(
                     context.execution_id.clone(),
@@ -221,7 +224,7 @@ impl Agent {
                 )?;
 
                 if context.observer.is_some() {
-                    let completion = stream_completion(
+                    let stream = stream_completion(
                         client,
                         request,
                         |delta| {
@@ -234,8 +237,16 @@ impl Agent {
                         || context.notify(TurnUpdate::PreparingTool { agent: &self.name }),
                         || context.notify(TurnUpdate::FileWritePayload),
                         || context.notify(TurnUpdate::Retrying { agent: &self.name }),
-                    )
-                    .await;
+                    );
+                    let completion = tokio::select! {
+                        biased;
+                        event = context.next_supplement() => {
+                            context.add_supplement(event);
+                            output_tokens = self.max_output_tokens;
+                            continue;
+                        }
+                        completion = stream => completion,
+                    };
                     match completion {
                         Err(error)
                             if error.is::<OutputLimitReached>()
@@ -283,6 +294,10 @@ impl Agent {
                     usage.total_tokens,
                 );
             }
+            if context.apply_queued_supplements() {
+                output_tokens = self.max_output_tokens;
+                continue;
+            }
 
             if !tool_calls.is_empty() {
                 if !reasoning.is_empty()
@@ -316,6 +331,10 @@ impl Agent {
                         status: AgentStatus::PendingConfirmation,
                         pending_tool_calls,
                     });
+                }
+                if context.apply_queued_supplements() {
+                    context.increment_step();
+                    continue;
                 }
                 if final_answer.is_some()
                     && let Some(output) = context.session.events.last().and_then(|event| {

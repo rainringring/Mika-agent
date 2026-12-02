@@ -6,6 +6,7 @@ fn main() {
         "snapshot",
         "choose_workspace",
         "send_turn",
+        "supplement_turn",
         "stop_turn",
         "cancel_pending_turn",
         "confirm_turn",

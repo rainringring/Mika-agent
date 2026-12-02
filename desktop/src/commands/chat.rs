@@ -23,7 +23,12 @@ use std::{
     time::Duration,
 };
 use tauri::{State, UserAttentionType, WebviewWindow, ipc::Channel};
-use tokio::{sync::oneshot, time::Instant};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::Instant,
+};
+
+const MAX_MESSAGE_CHARS: usize = 24_000;
 
 #[tauri::command]
 pub async fn send_turn(
@@ -31,16 +36,20 @@ pub async fn send_turn(
     window: WebviewWindow,
     input: String,
     edit_message_id: Option<String>,
+    replace_approval_id: Option<String>,
     on_update: Channel<Value>,
 ) -> Result<Snapshot, String> {
-    if input.trim().is_empty() || input.chars().count() > 24_000 {
+    if input.trim().is_empty() || input.chars().count() > MAX_MESSAGE_CHARS {
         return Err("请输入 1 至 24,000 个字符。".into());
     }
     let mut state = desktop.lock()?;
     let model_api = desktop.model_api(&state.settings)?;
     let active = state.active.as_ref().ok_or("请先选择工作区。")?;
-    if active.conversation.approval_id.is_some() {
-        return Err("请先处理工具审批。".into());
+    if active.conversation.approval_id != replace_approval_id {
+        return Err("审批状态已变化，请查看当前会话后再发送。".into());
+    }
+    if replace_approval_id.is_some() && edit_message_id.is_some() {
+        return Err("请先处理工具审批，再编辑旧消息。".into());
     }
     let workspace = desktop
         .scope(&active.workspace)
@@ -84,6 +93,9 @@ pub async fn send_turn(
         state.active = Some(revised);
     }
     let active = state.active.as_mut().ok_or("请先选择工作区。")?;
+    if replace_approval_id.is_some() {
+        discard_pending_approval(&desktop, active).await?;
+    }
     let timeout = Duration::from_secs(active.preferences.reasoning.timeout_seconds());
     run(
         &desktop,
@@ -92,6 +104,7 @@ pub async fn send_turn(
         Some(TurnInput {
             original: &input,
             prompt: &prompt,
+            supplemental: replace_approval_id.is_some(),
         }),
         None,
         on_update,
@@ -103,6 +116,34 @@ pub async fn send_turn(
     }
     notify_turn_end(&window, &active.conversation);
     desktop.view(&state)
+}
+
+#[tauri::command]
+pub async fn supplement_turn(
+    desktop: State<'_, Desktop>,
+    turn_id: String,
+    input: String,
+) -> Result<String, String> {
+    if input.trim().is_empty() || input.chars().count() > MAX_MESSAGE_CHARS {
+        return Err("请输入 1 至 24,000 个字符。".into());
+    }
+    let running = desktop
+        .running_turn
+        .lock()
+        .map_err(|_| "无法补充当前任务。")?;
+    let turn = running
+        .as_ref()
+        .filter(|turn| turn.id == turn_id)
+        .ok_or("本轮已结束，补充内容已保留在输入框。")?;
+    let event = Event::supplement(input);
+    let id = event.id.clone();
+    turn.supplements
+        .try_send(event)
+        .map_err(|error| match error {
+            mpsc::error::TrySendError::Full(_) => "等待处理的补充内容过多，请稍后重试。",
+            mpsc::error::TrySendError::Closed(_) => "本轮已结束，补充内容已保留在输入框。",
+        })?;
+    Ok(id)
 }
 
 #[tauri::command]
@@ -129,7 +170,26 @@ pub async fn cancel_pending_turn(
     if active.conversation.approval_id.as_deref() != Some(&approval_id) {
         return Err("这批审批已失效。".into());
     }
+    discard_pending_approval(&desktop, active).await?;
+    desktop.view(&state)
+}
+
+async fn discard_pending_approval(desktop: &Desktop, active: &mut Active) -> Result<(), String> {
     let mut stopped = active.conversation.clone();
+    let canceled = stopped
+        .pending
+        .iter()
+        .map(|pending| ContentItem::ToolResult {
+            tool_call_id: pending.tool_call.tool_call_id.clone(),
+            name: pending.tool_call.name.clone(),
+            status: ToolResultStatus::Error,
+            content: "用户取消了本次审批，此工具尚未执行。".into(),
+        })
+        .collect();
+    stopped
+        .session
+        .events
+        .push(Event::new("interrupted", "tool", canceled));
     stopped.clear_interrupted_calls();
     stopped.pending.clear();
     stopped.approval_id = None;
@@ -145,7 +205,7 @@ pub async fn cancel_pending_turn(
             .map_err(storage_error)?;
     }
     active.conversation = stopped;
-    desktop.view(&state)
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -229,6 +289,7 @@ fn validate_decisions(
 struct TurnInput<'a> {
     original: &'a str,
     prompt: &'a str,
+    supplemental: bool,
 }
 
 #[derive(Default)]
@@ -302,19 +363,28 @@ async fn run(
     interrupted.source_warning = None;
     interrupted.output = None;
     interrupted.stopped = false;
-    if let Some(input) = input {
-        let event = Event::new(
+    let submitted = input.map(|input| {
+        if input.supplemental {
+            return Event::supplement(input.prompt.into());
+        }
+        Event::new(
             "interrupted",
             "user",
             vec![ContentItem::Message {
                 role: "user".into(),
                 content: input.prompt.into(),
             }],
-        );
+        )
+    });
+    let supplemental_id = submitted
+        .as_ref()
+        .filter(|event| event.supplemental)
+        .map(|event| event.id.clone());
+    if let (Some(input), Some(event)) = (input, &submitted) {
         interrupted
             .user_text
             .insert(event.id.clone(), input.original.into());
-        interrupted.session.events.push(event);
+        interrupted.session.events.push(event.clone());
     }
     let resuming = confirmations.is_some();
     let next = if resuming {
@@ -330,6 +400,12 @@ async fn run(
 
     let turn_id = uuid::Uuid::new_v4().to_string();
     let (stop, stopped) = oneshot::channel();
+    let (supplements, inbox) = mpsc::channel(8);
+    if let Some(event) = submitted.filter(|event| event.supplemental) {
+        supplements
+            .try_send(event)
+            .map_err(|_| "无法接收本轮补充内容。")?;
+    }
     *desktop
         .running_turn
         .lock()
@@ -337,12 +413,15 @@ async fn run(
         id: turn_id.clone(),
         workspace: active.workspace.clone(),
         stop,
+        supplements,
     });
     let _ = on_update.send(serde_json::json!({"type": "started", "turnId": turn_id}));
 
     let observed = Arc::new(SyncMutex::new(ObservedTurn::default()));
     let progress = observed.clone();
-    let original = input.map(|input| input.original.to_owned());
+    let original = input
+        .filter(|input| !input.supplemental)
+        .map(|input| input.original.to_owned());
     let file_scope = active.file_scope.clone();
     // 先在后端保存事件和临时文字，再向 WebView 通知。这样中断后仍能恢复已接收的信息。
     let observer = TurnObserver::new(move |update| {
@@ -363,8 +442,11 @@ async fn run(
                     text.push_str(delta);
                 }
                 TurnUpdate::Event { event } => {
-                    if event.author != "user" {
+                    if event.author != "user" || event.supplemental {
                         progress.partial = None;
+                    }
+                    if event.supplemental {
+                        progress.last_file_payload = None;
                     }
                     progress.events.push(event.clone());
                 }
@@ -375,7 +457,7 @@ async fn run(
             return;
         }
         if let TurnUpdate::Event { event } = update
-            && event.author == "user"
+            && event.author == "user" && !event.supplemental
         {
             let mut event = event.clone();
             show_user_text(&mut event, original.as_deref());
@@ -393,12 +475,14 @@ async fn run(
         {
             let _ = on_update.send(serde_json::json!({"type": "undo", "action": action}));
         }
-    });
+    }).with_supplements(inbox);
     let uses_saved_connection = model_api.is_some();
     let operation = async {
         let workflow = team.runner.run_observed(
             &active.conversation.session.session_id,
-            input.map(|input| input.prompt),
+            input
+                .filter(|input| !input.supplemental)
+                .map(|input| input.prompt),
             confirmations,
             Some(observer),
         );
@@ -487,17 +571,27 @@ async fn run(
             }
         }
     };
+    if let Some(input) = input
+        && let Some(event) =
+            conversation
+                .session
+                .events
+                .iter()
+                .rfind(|event| match &supplemental_id {
+                    Some(id) => &event.id == id,
+                    None => event.author == "user" && !event.supplemental,
+                })
+    {
+        conversation
+            .user_text
+            .insert(event.id.clone(), input.original.into());
+    }
     if let Some(event) = conversation
         .session
         .events
         .iter()
         .rfind(|event| event.author == "user")
     {
-        if let Some(input) = input {
-            conversation
-                .user_text
-                .insert(event.id.clone(), input.original.into());
-        }
         if progress.reasoned && !conversation.reasoned_turns.contains(&event.id) {
             conversation.reasoned_turns.push(event.id.clone());
         }

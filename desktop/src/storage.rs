@@ -174,7 +174,7 @@ impl Conversation {
             .session
             .events
             .iter()
-            .rposition(|event| event.author == "user")
+            .rposition(|event| event.author == "user" && !event.supplemental)
             .unwrap_or(0);
         let turn = &self.session.events[start..];
         let results: BTreeSet<_> = turn

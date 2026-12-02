@@ -22,7 +22,7 @@
       </div>
     </div>
     <div class="topbar-actions">
-      <div id="model" class="model">DeepSeek</div>
+      <div id="model" class="model" title="当前请求使用的模型 ID">正在读取模型</div>
       <button id="open-settings" type="button" disabled>设置</button>
     </div>
   </header>
@@ -66,6 +66,7 @@
            aria-valuenow="72" tabindex="0"><span aria-hidden="true"></span></div>
       <div class="bottom">
         <p id="error" class="error" role="alert" hidden></p>
+        <p id="supplement-notice" class="composer-notice" role="status" hidden></p>
         <div id="composer-notice" class="composer-notice" hidden>
           <p id="composer-help" role="status"></p>
           <button id="retry-startup" type="button" hidden>重试初始化</button>
@@ -106,8 +107,8 @@
             <label title="限制会话使用能记录撤回的文件工具和查询工具">
               <input id="reversible-only" type="checkbox" checked disabled>仅可撤回
             </label>
-            <button id="send" class="primary" type="submit" disabled>发送 <span aria-hidden="true">↗</span></button>
-            <button id="stop-generation" class="stop-button" type="button" hidden>停止生成</button>
+            <button id="send" class="primary" type="submit" disabled>发送</button>
+            <button id="stop-generation" class="stop-button" type="button" hidden>停止</button>
           </div>
         </form>
       </div>

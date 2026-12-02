@@ -14,6 +14,36 @@ use crate::{session::model::Session, tools::tool::Tool};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[tokio::test]
+async fn model_identity_comes_from_the_runtime_model_id() -> anyhow::Result<()> {
+    for model in ["deepseek-flash", "provider/custom-model"] {
+        let agent = Agent::new(model, Some("Use brief answers."), Arc::new(ToolBox::new()));
+        let messages = agent.build_messages(&LlmRequest {
+            instructions: Vec::new(),
+            contents: Vec::new(),
+        })?;
+        let request = serde_json::to_value(messages)?;
+        let system = request[0]["content"].as_str().unwrap();
+        assert!(system.contains(model));
+        assert!(system.contains("Use brief answers."));
+
+        let mut context = ExecutionContext::new(Session::new("identity".into(), None));
+        push_user_message(&mut context, "请问，你是什么模型？");
+        let client = async_openai::Client::with_config(
+            async_openai::config::OpenAIConfig::new()
+                .with_api_base("http://127.0.0.1:9")
+                .with_api_key("local-test-key"),
+        );
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            agent.run_with_client(context, &client),
+        )
+        .await??;
+        assert!(result.output.unwrap().contains(model));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn registered_final_answer_ends_normal_agent_turn() {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -263,13 +293,14 @@ fn assistant_messages_are_not_merged_with_later_tool_batches() {
         ],
     };
     let messages = agent.build_messages(&request).unwrap();
-    assert_eq!(messages.len(), 2);
-    let ChatCompletionRequestMessage::Assistant(first) = &messages[0] else {
-        panic!("expected assistant")
+    let [
+        ChatCompletionRequestMessage::System(_),
+        ChatCompletionRequestMessage::Assistant(first),
+        ChatCompletionRequestMessage::Assistant(second),
+    ] = messages.as_slice()
+    else {
+        panic!("expected a system message followed by two assistant messages")
     };
     assert!(first.tool_calls.is_none());
-    let ChatCompletionRequestMessage::Assistant(second) = &messages[1] else {
-        panic!("expected assistant")
-    };
     assert_eq!(second.tool_calls.as_ref().unwrap().len(), 2);
 }

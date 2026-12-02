@@ -8,7 +8,7 @@ use async_openai::types::chat::{
 };
 
 use super::Agent;
-use crate::agent::{ContentItem, event::ToolCall, llm_request::LlmRequest};
+use crate::agent::{ContentItem, ExecutionContext, event::ToolCall, llm_request::LlmRequest};
 
 impl Agent {
     pub(super) fn build_messages(
@@ -17,14 +17,20 @@ impl Agent {
     ) -> anyhow::Result<Vec<ChatCompletionRequestMessage>> {
         let mut messages = Vec::new();
 
-        if let Some(system) = self.instructions.clone() {
-            messages.push(
-                ChatCompletionRequestSystemMessageArgs::default()
-                    .content(system)
-                    .build()?
-                    .into(),
-            );
+        let model_id = serde_json::to_string(&self.model)?;
+        let mut system = format!(
+            "你是 Mika 中的 Agent。此请求实际使用的 API 模型 ID 为 {model_id}。+             用户问你正在使用什么模型时，报告此 ID。它可能是服务端的别名，+             服务商、架构和版本等信息需要独立证据。"
+        );
+        if let Some(instructions) = &self.instructions {
+            system.push_str("\n\n");
+            system.push_str(instructions);
         }
+        messages.push(
+            ChatCompletionRequestSystemMessageArgs::default()
+                .content(system)
+                .build()?
+                .into(),
+        );
 
         for extra_instruction in &request.instructions {
             messages.push(
@@ -104,6 +110,42 @@ impl Agent {
             }
         }
         Ok(messages)
+    }
+
+    pub(super) fn model_identity_reply(&self, context: &ExecutionContext) -> Option<String> {
+        let event = context.session.events.last()?;
+        let [ContentItem::Message { role, content }] = event.content.as_slice() else {
+            return None;
+        };
+        if role != "user" || event.supplemental {
+            return None;
+        }
+        let text = content.trim();
+        let text = text.strip_prefix("请问").unwrap_or(text);
+        let question = text.trim_matches(|ch: char| {
+            ch.is_whitespace() || matches!(ch, '?' | '？' | '.' | '。' | ',' | '，')
+        });
+        matches!(
+            question.to_ascii_lowercase().as_str(),
+            "你是谁"
+                | "你是什么模型"
+                | "你是什么大模型"
+                | "你用的是什么模型"
+                | "你用的哪个模型"
+                | "你使用的是什么模型"
+                | "你使用的模型是什么"
+                | "当前是什么模型"
+                | "当前使用的模型是什么"
+                | "what model are you"
+                | "what model are you using"
+                | "which model are you using"
+        )
+        .then(|| {
+            format!(
+                "我是 Mika。当前会话配置的 API 模型 ID 是「{}」。",
+                self.model
+            )
+        })
     }
 }
 

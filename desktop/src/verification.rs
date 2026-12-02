@@ -6,10 +6,10 @@ use std::{
 };
 
 use mika::{
-    agent::event::{ContentItem, ToolResultStatus},
+    agent::event::{ContentItem, Event, ToolResultStatus},
     application::{
         Workspace,
-        file_intent::{chat_only, marked_prose_lines, prose_lines},
+        file_intent::{chat_only, explicitly_chat_only, marked_prose_lines, prose_lines},
     },
 };
 use regex::Regex;
@@ -196,29 +196,11 @@ pub(crate) fn verify_sources(conversation: &mut Conversation) {
     let Some(answer) = conversation.output.as_ref() else {
         return;
     };
-    let items: Vec<_> = conversation
-        .session
-        .events
-        .iter()
-        .flat_map(|event| &event.content)
-        .collect();
-    let Some(start) = items
-        .iter()
-        .rposition(|item| matches!(item, ContentItem::Message { role, .. } if role == "user"))
-    else {
-        return;
-    };
-    let ContentItem::Message {
-        content: request, ..
-    } = items[start]
-    else {
-        return;
-    };
+    let items: Vec<_> = current_turn_items(&conversation.session.events).collect();
     let web_tool = |name: &str| matches!(name, "web_search" | "github_stars" | "wiki_summary");
-    let called = items[start + 1..]
+    let called = items
         .iter()
         .any(|item| matches!(item, ContentItem::ToolCall(call) if web_tool(&call.name)));
-    let request = request.to_lowercase();
     let explicit = [
         "联网查",
         "网上查",
@@ -230,11 +212,11 @@ pub(crate) fn verify_sources(conversation: &mut Conversation) {
         "look up online",
     ]
     .iter()
-    .any(|phrase| request.contains(phrase));
+    .any(|phrase| user_requests(&items).any(|request| request.to_lowercase().contains(phrase)));
     if !called && !explicit {
         return;
     }
-    let sources: BTreeSet<_> = items[start + 1..]
+    let sources: BTreeSet<_> = items
         .iter()
         .filter_map(|item| match item {
             ContentItem::ToolResult {
@@ -272,6 +254,23 @@ pub(crate) fn verify_sources(conversation: &mut Conversation) {
         conversation.source_warning =
             Some("联网工具已返回来源，回复没有附上可核对的原文链接。".into());
     }
+}
+
+// 追加要求与原始消息属于同一轮，核验也要包含追加要求前已经完成的工具记录。
+fn current_turn_items(events: &[Event]) -> impl Iterator<Item = &ContentItem> {
+    events
+        .iter()
+        .rposition(|event| event.author == "user" && !event.supplemental)
+        .into_iter()
+        .flat_map(|start| &events[start..])
+        .flat_map(|event| &event.content)
+}
+
+fn user_requests<'a>(items: &[&'a ContentItem]) -> impl Iterator<Item = &'a str> {
+    items.iter().filter_map(|item| match item {
+        ContentItem::Message { role, content } if role == "user" => Some(content.as_str()),
+        _ => None,
+    })
 }
 
 fn replace_output(conversation: &mut Conversation, output: Option<String>) {
@@ -328,25 +327,10 @@ fn only_verified_claims(answer: &str, verified: &[String]) -> Option<String> {
 
 // 核对用户本轮请求、成功的工具回执以及工作区里当前实际存在的文件。
 pub(crate) fn verify_deliverable(scope: Option<&Workspace>, conversation: &mut Conversation) {
-    let events: Vec<_> = conversation
-        .session
-        .events
-        .iter()
-        .flat_map(|event| event.content.iter())
-        .collect();
-    let Some(start) = events
-        .iter()
-        .rposition(|item| matches!(item, ContentItem::Message { role, .. } if role == "user"))
-    else {
+    let writes: Vec<_> = current_turn_items(&conversation.session.events).collect();
+    if writes.is_empty() {
         return;
-    };
-    let ContentItem::Message {
-        content: request, ..
-    } = events[start]
-    else {
-        return;
-    };
-    let writes = &events[start + 1..];
+    }
     let claims_write = conversation
         .output
         .as_deref()
@@ -361,8 +345,21 @@ pub(crate) fn verify_deliverable(scope: Option<&Workspace>, conversation: &mut C
             }
         }
     }
-    let missing = missing_files(request, &conversation.verified_files);
-    if missing.is_empty() && !claims_write && !requests_artifact(request) {
+    let chat_only = user_requests(&writes)
+        .last()
+        .is_some_and(explicitly_chat_only);
+    let missing: Vec<_> = if chat_only {
+        Vec::new()
+    } else {
+        user_requests(&writes)
+            .flat_map(|request| missing_files(request, &conversation.verified_files))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .take(12)
+            .collect()
+    };
+    let requests_file = !chat_only && user_requests(&writes).any(requests_artifact);
+    if missing.is_empty() && !claims_write && !requests_file {
         return;
     }
     if conversation.verified_files.is_empty() || !missing.is_empty() {
@@ -422,6 +419,49 @@ mod tests {
             missing_files(request, &["report.md".into()]),
             ["assets/style.css"]
         );
+    }
+
+    #[test]
+    fn supplement_keeps_file_evidence_from_earlier_in_the_same_turn() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        std::fs::write(directory.path().join("report.md"), "ready")?;
+        let workspace = Workspace::new(directory.path(), &[])?;
+        let mut conversation = Conversation::default();
+        conversation.session.events.extend([
+            Event::new(
+                "test",
+                "user",
+                vec![ContentItem::Message {
+                    role: "user".into(),
+                    content: "生成工作区文件 report.md。".into(),
+                }],
+            ),
+            Event::new(
+                "test",
+                "coder",
+                vec![ContentItem::ToolCall(ToolCall {
+                    tool_call_id: "write".into(),
+                    name: "write_file".into(),
+                    arguments: json!({"file_path": "report.md"}),
+                })],
+            ),
+            Event::new(
+                "test",
+                "tool",
+                vec![ContentItem::ToolResult {
+                    tool_call_id: "write".into(),
+                    name: "write_file".into(),
+                    status: ToolResultStatus::Success,
+                    content: "写入成功".into(),
+                }],
+            ),
+            Event::supplement("简单说明结果即可。".into()),
+        ]);
+        conversation.output = Some("已写入 report.md。".into());
+        verify_deliverable(Some(&workspace), &mut conversation);
+        assert_eq!(conversation.verified_files, ["report.md"]);
+        assert!(conversation.verification_warning.is_none());
+        Ok(())
     }
 
     #[test]

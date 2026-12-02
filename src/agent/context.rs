@@ -3,6 +3,7 @@
 use std::{fmt, sync::Arc};
 
 use serde::Serialize;
+use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
 use crate::{
@@ -40,13 +41,24 @@ pub enum TurnUpdate<'a> {
 
 type UpdateHandler = dyn Fn(TurnUpdate<'_>) + Send + Sync;
 
-// Arc 允许在复制执行上下文时共享同一个处理函数。包装后的闭包接收任意生命周期的临时更新。
+// 复制上下文时共享进度回调和补充消息的接收端。
 #[derive(Clone)]
-pub struct TurnObserver(Arc<UpdateHandler>);
+pub struct TurnObserver {
+    handler: Arc<UpdateHandler>,
+    supplements: Option<Arc<Mutex<mpsc::Receiver<Event>>>>,
+}
 
 impl TurnObserver {
     pub fn new(handler: impl Fn(TurnUpdate<'_>) + Send + Sync + 'static) -> Self {
-        Self(Arc::new(handler))
+        Self {
+            handler: Arc::new(handler),
+            supplements: None,
+        }
+    }
+
+    pub fn with_supplements(mut self, receiver: mpsc::Receiver<Event>) -> Self {
+        self.supplements = Some(Arc::new(Mutex::new(receiver)));
+        self
     }
 }
 
@@ -102,8 +114,44 @@ impl ExecutionContext {
 
     pub(crate) fn notify(&self, update: TurnUpdate<'_>) {
         if let Some(observer) = &self.observer {
-            (observer.0)(update);
+            (observer.handler)(update);
         }
+    }
+
+    pub(crate) async fn next_supplement(&self) -> Event {
+        if let Some(inbox) = self
+            .observer
+            .as_ref()
+            .and_then(|observer| observer.supplements.as_ref())
+            && let Some(event) = inbox.lock().await.recv().await
+        {
+            return event;
+        }
+        std::future::pending().await
+    }
+
+    pub(crate) fn apply_queued_supplements(&mut self) -> bool {
+        let Some(inbox) = self
+            .observer
+            .as_ref()
+            .and_then(|observer| observer.supplements.clone())
+        else {
+            return false;
+        };
+        let Ok(mut inbox) = inbox.try_lock() else {
+            return false;
+        };
+        let mut applied = false;
+        while let Ok(event) = inbox.try_recv() {
+            self.add_supplement(event);
+            applied = true;
+        }
+        applied
+    }
+
+    pub(crate) fn add_supplement(&mut self, mut event: Event) {
+        event.execution_id.clone_from(&self.execution_id);
+        self.add_event(event);
     }
 
     pub fn events(&self) -> Vec<Event> {

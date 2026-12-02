@@ -65,6 +65,7 @@ fn main() -> anyhow::Result<()> {
             snapshot,
             commands::sessions::choose_workspace,
             commands::chat::send_turn,
+            commands::chat::supplement_turn,
             commands::chat::stop_turn,
             commands::chat::cancel_pending_turn,
             commands::chat::confirm_turn,

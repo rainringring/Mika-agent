@@ -37,6 +37,7 @@ let undoBusy = false;
 let liveTrace = null;
 let runningStream = null;
 let editDraft = null;
+let supplementNotice = "";
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -50,6 +51,7 @@ function updateControls() {
   const active = snapshot?.active;
   const busy = Boolean(operation) || undoBusy;
   const streaming = Boolean(runningStream);
+  const canSupplement = Boolean(runningStream?.turnId) && !runningStream.stopping && !undoBusy;
   const pendingCount = active?.pending.length ?? 0;
   const pending = pendingCount > 0;
   const readOnly = active?.preferences.permission === "read_only";
@@ -78,27 +80,32 @@ function updateControls() {
   ui["undo-operation"].disabled = undoBusy;
   ui["confirm-undo"].disabled = undoBusy;
   ui["cancel-undo"].disabled = undoBusy;
-  ui.message.disabled = busy || pending;
+  ui.message.disabled = streaming ? !canSupplement : busy;
+  ui.message.placeholder = streaming
+    ? "补充本轮要求… Enter 发送，Shift + Enter 换行"
+    : pending ? "可以补充要求并重新规划，或继续审批"
+      : "描述任务… Enter 发送，Shift + Enter 换行";
   ui["choose-attachments"].disabled = busy || pending || !canUseWorkspace || readOnly || (active?.attachments.length ?? 0) >= 8;
   ui["choose-attachments"].title = readOnly
     ? "导入附件会在工作区创建副本，请先切换权限模式"
     : "添加文档或数据文件，副本会保存在工作区";
   for (const button of ui["attachment-list"].querySelectorAll("button")) button.disabled = busy || pending;
   ui["attachment-list"].hidden = pending || !active?.attachments.length;
-  ui.send.disabled = busy || pending || Boolean(sendBlock) || !ui.message.value.trim();
-  ui.send.hidden = streaming;
+  const canSend = streaming ? canSupplement && !runningStream.submission : !busy && !sendBlock;
+  ui.send.disabled = !canSend || !ui.message.value.trim();
+  ui.send.textContent = streaming ? "补充任务" : pending ? "补充并重新规划" : "发送";
   ui["stop-generation"].hidden = !streaming;
   ui["stop-generation"].disabled = !runningStream?.turnId || runningStream.stopping;
-  ui["stop-generation"].textContent = runningStream?.stopping ? "正在停止…" : "停止生成";
+  ui["stop-generation"].textContent = runningStream?.stopping ? "正在停止…" : "停止";
+  ui["supplement-notice"].textContent = supplementNotice;
+  ui["supplement-notice"].hidden = !supplementNotice;
   ui["stop-pending"].disabled = busy || !pending;
   ui.approval.hidden = !pending || streaming;
-  ui["edit-notice"].hidden = !editDraft;
+  ui["edit-notice"].hidden = !editDraft || streaming;
   ui["cancel-edit"].disabled = busy || pending;
   for (const button of ui.history.querySelectorAll("[data-edit-message]")) {
     button.disabled = busy || pending || Boolean(sendBlock);
   }
-  ui.composer.hidden = pending && !streaming;
-  ui["composer-resize"].hidden = pending;
   const showNotice = !busy && !pending && Boolean(sendBlock);
   ui["composer-notice"].hidden = !showNotice;
   if (ui["composer-help"].textContent !== sendBlock) ui["composer-help"].textContent = sendBlock;
@@ -201,7 +208,8 @@ function renderCapabilities(active) {
 function message(author, content, role, event) {
   const entry = element("article", undefined, role === "user" ? "message user" : "message");
   const header = element("header", undefined, "message-header");
-  const title = role === "user" ? "你" : event?.execution_id === "stopped" ? author + " · 已停止" : author;
+  const title = role === "user" ? (event?.supplemental ? "你 · 补充任务" : "你")
+    : event?.execution_id === "stopped" ? author + " · 已停止" : author;
   header.append(element("h3", title));
   if (content) {
     const actions = element("div", undefined, "message-actions");
@@ -441,7 +449,9 @@ function renderError() {
 
 function render() {
   const active = snapshot?.active;
-  ui.model.textContent = active?.model ?? snapshot?.model_connection?.model ?? "DeepSeek";
+  ui.model.textContent = snapshot?.credentials_ready
+    ? active?.model ?? snapshot.model_connection.model
+    : "未配置模型";
   ui["workspace-path"].textContent = active?.workspace ?? "尚未选择文件夹";
   renderSessions(active);
   renderCapabilities(active);
@@ -522,9 +532,14 @@ function liveUpdate(update) {
     traceStatus(liveTrace, liveStatus);
   } else if (update.type === "event") {
     const call = update.event.content.find(item => item.type === "tool_call");
-    if (call || update.event.author !== "user") removeLiveMessage();
+    if (call || update.event.author !== "user" || update.event.supplemental) removeLiveMessage();
     liveTrace = appendEvent(ui.history, liveTrace, update.event);
-    if (call) {
+    if (update.event.supplemental) {
+      runningStream.applied.add(update.event.id);
+      supplementNotice = "";
+      liveStatus = "已接收补充要求，正在调整任务…";
+      updateControls();
+    } else if (call) {
       liveStatus = toolCaption(call) + "…";
     } else if (update.event.content.some(item => item.type === "tool_result")) {
       liveStatus = liveTrace?.highlight || operation;
@@ -544,12 +559,18 @@ async function run(command, args, label, streamed = false) {
   undoNotice = "";
   if (streamed) {
     lastFinished = null;
-    runningStream = { turnId: null, stopping: false, editMessageId: args.editMessageId };
+    supplementNotice = "";
+    runningStream = {
+      turnId: null, stopping: false, editMessageId: args.editMessageId,
+      original: args.input, supplements: [], applied: new Set(), submission: null,
+    };
+    if (args.input !== undefined) ui.message.value = "";
   }
   failure = "";
   renderError();
   updateControls();
   let channel;
+  let receivedSnapshot = false;
   try {
     if (streamed) {
       channel = new bridge.Channel();
@@ -557,6 +578,7 @@ async function run(command, args, label, streamed = false) {
       args.onUpdate = channel;
     }
     snapshot = await bridge.invoke(command, args);
+    receivedSnapshot = true;
     if (streamed && snapshot.active && !snapshot.active.stopped && !snapshot.active.error && !snapshot.active.verification_warning && !snapshot.active.source_warning && !snapshot.active.pending.length) {
       lastFinished = snapshot.active.id;
     }
@@ -569,6 +591,11 @@ async function run(command, args, label, streamed = false) {
     return false;
   } finally {
     if (channel) channel.onmessage = () => {};
+    if (streamed) {
+      runningStream.turnId = null;
+      updateControls();
+      await restoreUnappliedInput(runningStream, receivedSnapshot);
+    }
     removeLiveMessage();
     liveStatus = "";
     operation = "";
@@ -578,14 +605,48 @@ async function run(command, args, label, streamed = false) {
   }
 }
 
+async function restoreUnappliedInput(stream, receivedSnapshot) {
+  await stream.submission;
+  const delivered = new Set(receivedSnapshot ? snapshot.active?.events.map(event => event.id) : []);
+  const remaining = stream.supplements.filter(item => !delivered.has(item.id)).map(item => item.text);
+  if (remaining.length) supplementNotice = "本轮未处理的补充内容已保留在输入框。";
+  const active = snapshot?.active;
+  const restoreOriginal = !receivedSnapshot || ((active?.stopped || active?.error) && !remaining.length && !ui.message.value);
+  ui.message.value = [restoreOriginal && stream.original, ...remaining, ui.message.value].filter(Boolean).join("\n\n");
+}
+
+async function submitSupplement(stream) {
+  if (!stream.turnId || stream.stopping || stream.submission) return;
+  const text = ui.message.value;
+  ui.message.value = "";
+  const item = { text, id: null };
+  stream.supplements.push(item);
+  stream.submission = bridge.invoke("supplement_turn", { turnId: stream.turnId, input: text })
+    .then(id => {
+      item.id = id;
+      if (!stream.applied.has(id)) {
+        supplementNotice = "补充已提交，将在 Agent 可接收时生效。";
+      }
+    })
+    .catch(error => {
+      stream.supplements.pop();
+      ui.message.value = [text, ui.message.value].filter(Boolean).join("\n\n");
+      supplementNotice = String(error);
+    });
+  updateControls();
+  await stream.submission;
+  stream.submission = null;
+  updateControls();
+}
+
 function focusComposer(reset = false) {
   if (reset) {
     editDraft = null;
     ui.message.value = "";
+    supplementNotice = "";
   }
   updateControls();
-  if (snapshot?.active?.pending.length) ui["approval-calls"].querySelector("input")?.focus();
-  else ui.message.focus();
+  ui.message.focus();
 }
 
 ui["choose-workspace"].addEventListener("click", async () => {
@@ -859,8 +920,10 @@ ui["stop-generation"].addEventListener("click", async () => {
 });
 ui["stop-pending"].addEventListener("click", async () => {
   if (await run("cancel_pending_turn", { approvalId: snapshot.active.approval_id }, "正在停止本轮…")) {
-    const event = snapshot.active.events.findLast(event => event.author === "user");
-    ui.message.value = event?.content.find(item => item.type === "message" && item.role === "user")?.content ?? "";
+    if (!ui.message.value) {
+      const event = snapshot.active.events.findLast(event => event.author === "user");
+      ui.message.value = event?.content.find(item => item.type === "message" && item.role === "user")?.content ?? "";
+    }
     focusComposer();
   }
 });
@@ -877,9 +940,17 @@ ui.message.addEventListener("keydown", event => {
 ui.composer.addEventListener("submit", async event => {
   event.preventDefault();
   if (ui.send.disabled) return;
-  if (await run("send_turn", { input: ui.message.value, editMessageId: editDraft?.id }, "Agent 正在处理任务…", true)) {
+  if (runningStream) {
+    await submitSupplement(runningStream);
+    return;
+  }
+  const replaceApprovalId = snapshot.active.approval_id ?? undefined;
+  const input = ui.message.value;
+  const args = { input, editMessageId: replaceApprovalId ? undefined : editDraft?.id, replaceApprovalId };
+  const label = replaceApprovalId ? "正在按补充要求重新规划…" : "Agent 正在处理任务…";
+  if (await run("send_turn", args, label, true)) {
     editDraft = null;
-    focusComposer(!snapshot.active?.error && !snapshot.active?.stopped);
+    focusComposer();
   }
 });
 ui["approval-calls"].addEventListener("change", updateControls);

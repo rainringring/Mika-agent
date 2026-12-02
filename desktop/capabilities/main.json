@@ -6,6 +6,7 @@
     "allow-snapshot",
     "allow-choose-workspace",
     "allow-send-turn",
+    "allow-supplement-turn",
     "allow-stop-turn",
     "allow-cancel-pending-turn",
     "allow-confirm-turn",

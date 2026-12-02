@@ -47,13 +47,10 @@ pub fn marked_prose_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
     })
 }
 
-pub fn chat_only(request: &str) -> bool {
-    let prose = prose_lines(request)
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_ascii_lowercase();
-    if [
+fn explicit_chat_only_prose(prose: &str) -> bool {
+    [
         "不要写入文件",
+        "不要写文件",
         "不要创建文件",
         "不要改文件",
         "不用写文件",
@@ -66,7 +63,22 @@ pub fn chat_only(request: &str) -> bool {
     ]
     .iter()
     .any(|phrase| prose.contains(phrase))
-    {
+}
+
+pub fn explicitly_chat_only(request: &str) -> bool {
+    let prose = prose_lines(request)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_ascii_lowercase();
+    explicit_chat_only_prose(&prose)
+}
+
+pub fn chat_only(request: &str) -> bool {
+    let prose = prose_lines(request)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_ascii_lowercase();
+    if explicit_chat_only_prose(&prose) {
         return true;
     }
 
