@@ -1,7 +1,7 @@
 //! 从本轮成功工具事件提取证据，核对文件交付和来源链接，并生成可显示的核验结果。
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::LazyLock,
 };
 
@@ -19,6 +19,9 @@ use crate::storage::Conversation;
 
 static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)[\w./\\-]+\.(?:html?|css|js|ts|py|rs|cpp|c|cc|h|hpp|md|txt|csv|tsv|json|ya?ml|toml|xml|svg|docx|xlsx|pptx|pdf|zip|png|jpe?g|gif|webp|mp4|webm)\b").unwrap()
+});
+static FILE_RENAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?P<explicit>改名(?:为|成)|重命名为|更名为|改(?:为|成)\s*(?:保存为|保存到|写入|写到|输出到))|改为|改成|换成|\bto\b").unwrap()
 });
 static WEB_LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"https?://[^\s<>"\x60\[\]）。，、；！？]+"#).unwrap());
@@ -52,13 +55,81 @@ pub(crate) fn successful_writes<'a>(
     })
 }
 
-pub(crate) fn missing_files(request: &str, verified: &[String]) -> Vec<String> {
-    if chat_only(request) {
-        return Vec::new();
+fn file_rename(clause: &str) -> Option<(Option<&str>, &str)> {
+    let lower = clause.to_ascii_lowercase();
+    for change in FILE_RENAME.captures_iter(clause) {
+        let marker = change.get(0)?;
+        let prefix = &lower[..marker.start()];
+        let mut sources = FILE_NAME.find_iter(&clause[..marker.start()]);
+        let source = sources.next();
+        if sources.next().is_some() {
+            continue;
+        }
+        let identifies_file = [
+            "文件名",
+            "文件名称",
+            "交付文件",
+            "输出文件",
+            "保存路径",
+            "输出路径",
+            "交付路径",
+            "file name",
+            "filename",
+            "output file",
+            "rename ",
+        ]
+        .iter()
+        .any(|term| prefix.contains(term));
+        let source_at_end = source.is_some_and(|name| {
+            prefix[name.end()..]
+                .trim_matches(|ch: char| {
+                    ch.is_whitespace() || matches!(ch, '`' | '"' | '\'' | '”' | '」' | '』')
+                })
+                .is_empty()
+        });
+        let applies = if marker.as_str().eq_ignore_ascii_case("to") {
+            identifies_file && (prefix.contains("rename ") || prefix.contains("change "))
+        } else {
+            change.name("explicit").is_some() || identifies_file || source_at_end
+        };
+        if !applies || (prefix.contains("沙箱") && !prefix.contains("工作区")) {
+            continue;
+        }
+        let rest = clause[marker.end()..].trim_start_matches(|ch: char| {
+            ch.is_whitespace() || matches!(ch, '`' | '"' | '\'' | '“' | '「' | '『')
+        });
+        if let Some(target) = FILE_NAME.find(rest)
+            && target.start() == 0
+            && !target.as_str().starts_with("/workspace/")
+        {
+            return Some((source.map(|name| name.as_str()), target.as_str()));
+        }
     }
+    None
+}
+
+fn missing_files<'a>(
+    requests: impl IntoIterator<Item = &'a str>,
+    verified: &[String],
+) -> Vec<String> {
     let accepted: BTreeSet<_> = verified.iter().map(|path| path_key(path)).collect();
-    let mut expected = BTreeSet::new();
-    for clause in prose_lines(request).flat_map(|line| line.split(['，', '。', '；', ';'])) {
+    let mut expected = BTreeMap::new();
+    let clauses = requests
+        .into_iter()
+        .filter(|request| !chat_only(request))
+        .flat_map(prose_lines)
+        .flat_map(|line| line.split(['，', '。', '；', ';']));
+    // 依照消息顺序更新交付目标。未点明原文件时，只有一个待交付路径才能确定替换对象。
+    for clause in clauses {
+        if let Some((source, target)) = file_rename(clause) {
+            if let Some(source) = source {
+                expected.remove(&path_key(source));
+            } else if expected.len() == 1 {
+                expected.clear();
+            }
+            expected.insert(path_key(target), target.to_owned());
+            continue;
+        }
         let lower = clause.to_ascii_lowercase();
         let destination = [
             "保存为",
@@ -97,14 +168,14 @@ pub(crate) fn missing_files(request: &str, verified: &[String]) -> Vec<String> {
                         .is_none_or(|workspace| sandbox > workspace)
                 }) || name.as_str().starts_with("/workspace/");
                 if !explicitly_sandbox {
-                    expected.insert(name.as_str().to_owned());
+                    expected.insert(path_key(name.as_str()), name.as_str().to_owned());
                 }
             }
         }
     }
     expected
         .into_iter()
-        .filter(|path| !accepted.contains(&path_key(path)))
+        .filter_map(|(key, path)| (!accepted.contains(&key)).then_some(path))
         .take(12)
         .collect()
 }
@@ -351,12 +422,7 @@ pub(crate) fn verify_deliverable(scope: Option<&Workspace>, conversation: &mut C
     let missing: Vec<_> = if chat_only {
         Vec::new()
     } else {
-        user_requests(&writes)
-            .flat_map(|request| missing_files(request, &conversation.verified_files))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .take(12)
-            .collect()
+        missing_files(user_requests(&writes), &conversation.verified_files)
     };
     let requests_file = !chat_only && user_requests(&writes).any(requests_artifact);
     if missing.is_empty() && !claims_write && !requests_file {
@@ -406,9 +472,9 @@ mod tests {
     #[test]
     fn sandbox_intermediate_is_not_a_second_desktop_deliverable() {
         let request = "保存为沙箱里的 nailong.png，然后导出到工作区的 nailong/nailong.png。";
-        assert!(missing_files(request, &["nailong/nailong.png".into()]).is_empty());
+        assert!(missing_files([request], &["nailong/nailong.png".into()]).is_empty());
         assert_eq!(
-            missing_files("保存为 nailong/nailong.png", &[]),
+            missing_files(["保存为 nailong/nailong.png"], &[]),
             ["nailong/nailong.png"]
         );
     }
@@ -416,8 +482,38 @@ mod tests {
     fn requested_outputs_include_missing_files_but_not_the_input_csv() {
         let request = "请读取 sales.csv，生成 report.md 和 assets/style.css，并参考 notes.txt。";
         assert_eq!(
-            missing_files(request, &["report.md".into()]),
+            missing_files([request], &["report.md".into()]),
             ["assets/style.css"]
+        );
+    }
+
+    #[test]
+    fn supplement_can_replace_a_named_deliverable_or_add_a_second_one() {
+        let original = "请生成工作区文件 old-delivery.txt，内容为 steering QA";
+        let rename = "将文件名改为 steer-delivery.txt，其他要求照旧。";
+        assert!(missing_files([original, rename], &["steer-delivery.txt".into()]).is_empty());
+        assert_eq!(
+            missing_files([original, rename], &[]),
+            ["steer-delivery.txt"]
+        );
+
+        let original = "生成 report.md 和 summary.txt。";
+        let rename_one = "把 `report.md` 改为 `docs/report.md`。";
+        let add = "另外生成 index.html。";
+        assert_eq!(
+            missing_files([original, rename_one, add], &["docs/report.md".into()]),
+            ["index.html", "summary.txt"]
+        );
+        assert_eq!(
+            missing_files([original, "将文件名改为 new.md。"], &["new.md".into()]),
+            ["report.md", "summary.txt"]
+        );
+        assert!(
+            missing_files(
+                [original, "把 report.md 里的标题改为 example.txt。"],
+                &["report.md".into(), "summary.txt".into()],
+            )
+            .is_empty()
         );
     }
 

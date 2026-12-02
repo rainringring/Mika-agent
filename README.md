@@ -1,12 +1,18 @@
 # Mika
 
-Agent 使用 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY` 连接兼容 Chat Completions 的服务，默认模型为 `deepseek-flash`。密钥应保存在本机配置中。
+Mika 是一个基于 Rust 和 Tauri 的 Windows 桌面 Agent，支持工作区文件交付、工具审批、流式对话和运行中补充任务。
+
+## 下载与快速开始
+
+1. 从 [最新发布页](https://github.com/rainringring/Mika-agent/releases/latest) 的 Assets 下载并运行 Windows x64 安装程序。
+2. 打开 Mika，在「设置 → 模型连接」填写 API 基础地址、模型名称和自己的 API 密钥，然后点击「保存模型配置」。默认模型为 `deepseek-flash`，也可以使用兼容 Chat Completions 的 API。
+3. 在左侧选择工作区，例如新建一个空文件夹。发送「创建 hello.txt，写入你好」，核对路径后批准写入。完成后可以打开产物所在目录或撤回文件操作。
 
 ## Windows 桌面版
 
-桌面版使用 Tauri 和 WebView2 显示本地界面，Rust 负责模型请求、工具、会话与审批。安装 Rust、Windows C++ Build Tools 和 Microsoft Edge WebView2 Runtime 后，在项目根目录运行。
+### 从源码运行
 
-选择工作区后，可使用输入框旁的「附件」添加文档或数据文件，每轮最多 8 个、每个最多 32 MiB，总计最多 96 MiB。文件副本保存在工作区，发送后 Agent 可按路径读取。文本和表格每次读取返回约 32 KiB，可按行继续读取。只读模式暂停附件导入。移除待发送附件会将其从本轮消息中取消，已经导入的工作区副本仍可在文件资源管理器中管理。任务失败后可以在同一会话发消息继续。
+桌面版使用 Tauri 和 WebView2 显示本地界面，Rust 负责模型请求、工具、会话与审批。安装 Rust、Windows C++ Build Tools 和 Microsoft Edge WebView2 Runtime 后，在项目根目录运行。
 
 ```powershell
 cargo run --locked --manifest-path desktop/Cargo.toml --target-dir target
@@ -23,6 +29,8 @@ AGENT_MODEL=deepseek-flash
 ```
 
 打开界面后选择工作区文件夹，再输入任务。每轮「执行过程」实时显示推理状态、转交和工具结果，展开可查看已生成的任务计划及工具详情。回复仍逐字显示。结束时会显示结果提示，失焦时任务栏也会提醒。拖动输入框上方的横条可以调节高度，也可以聚焦横条后按上下方向键。会话与设置保存在本机的 `desktop.sqlite` 中，左侧列表可以打开或删除会话记录。
+
+选择工作区后，可使用输入框旁的「附件」添加文档或数据文件，每轮最多 8 个、每个最多 32 MiB，总计最多 96 MiB。文件副本保存在工作区，发送后 Agent 可按路径读取。文本和表格每次读取返回约 32 KiB，可按行继续读取。只读模式暂停附件导入。移除待发送附件会将其从本轮消息中取消，已经导入的工作区副本仍可在文件资源管理器中管理。任务失败后可以在同一会话发消息继续。
 
 用户消息发送后在对话中渲染 Markdown 和 LaTeX，Agent 回复会随流式输出更新。可用 `$...$` 或 `\(...\)` 写行内公式，用 `$$...$$` 或 `\[...\]` 写独立公式。成品写入工作区后，回执中的「打开所在目录」会在 Windows 文件资源管理器定位该文件夹。
 
