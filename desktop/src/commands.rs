@@ -198,6 +198,7 @@ impl Desktop {
         let saved = state.settings.model_connection.as_ref();
         let model_connection = crate::model_connection::ModelConnectionView::from_saved(saved);
         Ok(Snapshot {
+            app_version: env!("CARGO_PKG_VERSION"),
             config_error: self.config_error,
             credentials_ready: saved.map_or_else(
                 || !self.config_error && has_env("OPENAI_API_KEY"),
@@ -315,6 +316,7 @@ impl Desktop {
 
 #[derive(Serialize)]
 pub struct Snapshot {
+    app_version: &'static str,
     config_error: bool,
     credentials_ready: bool,
     audio_configured: bool,

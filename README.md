@@ -18,7 +18,7 @@ Mika 是一个基于 Rust 和 Tauri 的 Windows 桌面 Agent，支持工作区�
 cargo run --locked --manifest-path desktop/Cargo.toml --target-dir target
 ```
 
-打开「设置 → 模型连接」，填入 API 基础地址、模型名称和 API 密钥，再点击「保存模型配置」。模型配置对后续请求立即生效。Windows 会用当前用户的 DPAPI 加密保存密钥。功能开关使用「保存功能设置」。
+打开「设置 → 模型连接」，填入 API 基础地址、模型名称和 API 密钥，再点击「保存模型配置」。Mika 先校验格式，再向配置的服务发送一条固定的简短请求，确认密钥和模型可用后保存。校验失败时，原因显示在保存按钮下方。Windows 会用当前用户的 DPAPI 加密保存密钥。功能开关使用「保存功能设置」，设置页底部显示 Mika 版本号。
 
 桌面版也支持从 `%APPDATA%\local.rustagent.desktop\.env` 读取环境配置，修改文件后需重启应用。开发构建在该文件缺失时会读取项目根目录的 `.env`。「移除已保存密钥，改用环境配置」可切回这套来源。
 

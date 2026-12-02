@@ -3,6 +3,7 @@
 const ui = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), node => [node.id, node]));
 const bridge = window.__TAURI__?.core;
 const featureNames = ["code", "skills", "memory", "audio"];
+const modelSaveLabel = "正在验证并保存模型配置…";
 const artifactTools = new Set(["write_file", "export_sandbox_file"]);
 const hostTools = new Set(["execute_host_powershell", "open_wechat", "open_desktop_app"]);
 const toolLabels = {
@@ -66,6 +67,7 @@ function updateControls() {
   for (const id of ["model-base-url", "model-name", "model-api-key", "save-model-connection", "use-environment"]) {
     ui[id].disabled = busy || pending;
   }
+  ui["save-model-connection"].textContent = operation === modelSaveLabel ? "正在验证…" : "保存模型配置";
   ui["permission-mode"].disabled = busy || pending || !canUseWorkspace;
   ui["reasoning-level"].disabled = ui["permission-mode"].disabled || !snapshot?.reasoning_supported;
   ui["reversible-only"].disabled = ui["permission-mode"].disabled;
@@ -551,7 +553,7 @@ function liveUpdate(update) {
 }
 
 // 统一封装 Tauri 命令调用。流式命令额外创建 Channel，把 onmessage 连接到 liveUpdate。
-async function run(command, args, label, streamed = false) {
+async function run(command, args, label, streamed = false, onFailure = null) {
   if (!bridge || operation || undoBusy) return false;
   let settle;
   operationDone = new Promise(resolve => { settle = resolve; });
@@ -585,9 +587,13 @@ async function run(command, args, label, streamed = false) {
     render();
     return true;
   } catch (error) {
-    failure = String(error);
     if (streamed) renderHistory(snapshot?.active);
-    renderError();
+    if (onFailure) {
+      onFailure(String(error));
+    } else {
+      failure = String(error);
+      renderError();
+    }
     return false;
   } finally {
     if (channel) channel.onmessage = () => {};
@@ -750,6 +756,8 @@ function writeModelSettings() {
     ? snapshot.credentials_ready ? "已保存到本机" : "请重新输入密钥"
     : snapshot.credentials_ready ? "使用环境配置" : snapshot.config_error ? "环境配置读取失败" : "尚未配置";
   ui["use-environment"].hidden = !connection.saved;
+  setModelSaveError("");
+  ui["build-version"].textContent = `Mika v${snapshot.app_version}`;
 }
 
 ui["close-settings"].addEventListener("click", () => ui.settings.close());
@@ -778,14 +786,23 @@ ui["model-connection-form"].addEventListener("submit", async event => {
     base_url: ui["model-base-url"].value.trim(),
     model: ui["model-name"].value.trim(),
     api_key: ui["model-api-key"].value.trim(),
-  }, "正在保存模型配置…");
+  }, modelSaveLabel);
 });
+ui["model-connection-form"].addEventListener("input", () => setModelSaveError(""));
+
+function setModelSaveError(reason) {
+  const error = ui["model-save-error"];
+  error.textContent = reason ? `保存失败。${reason}` : "";
+  error.hidden = !reason;
+}
+
 ui["use-environment"].addEventListener("click", () =>
   saveModelSettings({ action: "use_environment" }, "正在切换到环境配置…"));
 
 async function saveModelSettings(connection, label) {
   const featureDraft = readFeatures();
-  const saved = await run("save_model_connection", { connection }, label);
+  setModelSaveError("");
+  const saved = await run("save_model_connection", { connection }, label, false, setModelSaveError);
   writeSettings(featureDraft);
   if (saved) writeModelSettings();
 }

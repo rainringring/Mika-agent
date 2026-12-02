@@ -123,7 +123,24 @@ fn missing_files<'a>(
     for clause in clauses {
         if let Some((source, target)) = file_rename(clause) {
             if let Some(source) = source {
-                expected.remove(&path_key(source));
+                let key = path_key(source);
+                // 优先匹配完整文件名，再尝试去掉紧贴路径的中文介词。
+                if expected.remove(&key).is_none()
+                    && let Some(path) = [
+                        "请帮我把",
+                        "请帮我将",
+                        "帮我把",
+                        "帮我将",
+                        "请把",
+                        "请将",
+                        "把",
+                        "将",
+                    ]
+                    .iter()
+                    .find_map(|prefix| key.strip_prefix(prefix))
+                {
+                    expected.remove(path);
+                }
             } else if expected.len() == 1 {
                 expected.clear();
             }
@@ -514,6 +531,37 @@ mod tests {
                 &["report.md".into(), "summary.txt".into()],
             )
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn attached_chinese_rename_prefix_preserves_unrelated_and_literal_paths() {
+        let original = "生成 report.md 和 summary.txt。";
+        let delivered = ["docs/report.md".into(), "summary.txt".into()];
+        for rename in [
+            "把report.md改为docs/report.md。",
+            "请将report.md改成docs/report.md。",
+            "把 report.md 改为 docs/report.md。",
+            "把`report.md`改为`docs/report.md`。",
+        ] {
+            assert!(
+                missing_files([original, rename], &delivered).is_empty(),
+                "{rename}"
+            );
+            assert_eq!(
+                missing_files([original, rename], &["docs/report.md".into()]),
+                ["summary.txt"]
+            );
+        }
+        assert_eq!(
+            missing_files(
+                [
+                    "生成 把report.md 和 report.md。",
+                    "将 把report.md 改为 docs/report.md。"
+                ],
+                &["docs/report.md".into()],
+            ),
+            ["report.md"]
         );
     }
 

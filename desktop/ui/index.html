@@ -154,21 +154,22 @@
       </header>
       <p id="settings-error" class="error settings-feedback" role="alert" hidden></p>
       <div class="settings-content">
-        <form id="model-connection-form" class="model-settings" autocomplete="off" aria-labelledby="model-settings-title">
+        <form id="model-connection-form" class="model-settings" autocomplete="off" novalidate aria-labelledby="model-settings-title">
           <div class="model-settings-heading">
             <h3 id="model-settings-title">模型连接</h3>
             <small id="model-connection-status" class="muted" role="status"></small>
           </div>
           <label for="model-base-url">API 基础地址</label>
-          <input id="model-base-url" type="url" maxlength="2048" placeholder="https://api.deepseek.com/v1" spellcheck="false">
+          <input id="model-base-url" type="url" required maxlength="2048" placeholder="https://api.deepseek.com/v1" spellcheck="false">
           <label for="model-name">模型名称</label>
-          <input id="model-name" type="text" maxlength="200" spellcheck="false">
+          <input id="model-name" type="text" required maxlength="200" spellcheck="false">
           <label for="model-api-key">API 密钥</label>
           <input id="model-api-key" type="password" maxlength="4096" autocomplete="off" spellcheck="false">
           <div class="model-settings-actions">
             <button id="save-model-connection" class="primary" type="submit">保存模型配置</button>
             <button id="use-environment" type="button" hidden>移除已保存密钥，改用环境配置</button>
           </div>
+          <p id="model-save-error" class="error" role="alert" hidden></p>
         </form>
         <form id="settings-form">
         <section class="skills-path">
@@ -197,6 +198,7 @@
           <input id="feature-audio" name="audio" type="checkbox" aria-label="音频分析">
         </div>
         </form>
+        <p id="build-version" class="muted build-version"></p>
       </div>
       <footer class="settings-footer">
         <small id="feature-settings-status" class="muted" role="status"></small>

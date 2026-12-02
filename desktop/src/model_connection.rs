@@ -1,6 +1,9 @@
 //! 支持从设置页配置模型。API 密钥由 Windows 当前用户的 DPAPI 加密。
 
-use mika::{constant::DEEPSEEK_FLASH_4_1, llm::ModelApi};
+use mika::{
+    constant::DEEPSEEK_FLASH_4_1,
+    llm::{ModelApi, verify_model_connection},
+};
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
@@ -47,10 +50,10 @@ impl ModelConnectionChange {
         let api_key = zeroize::Zeroizing::new(api_key);
         let base_url = normalize_base_url(&base_url)?;
         let model = model.trim();
-        if model.is_empty()
-            || model.len() > 200
-            || model.chars().any(|c| c.is_whitespace() || c.is_control())
-        {
+        if model.is_empty() {
+            return Err("请填写模型名称。".into());
+        }
+        if model.len() > 200 || model.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err("请输入有效的模型名称。".into());
         }
         let key = api_key.trim();
@@ -83,6 +86,11 @@ impl StoredModelConnection {
 
     pub fn credentials_ready(&self) -> bool {
         self.key().is_ok()
+    }
+
+    pub async fn verify(&self) -> Result<(), String> {
+        let key = self.key().map_err(|_| "无法读取 API 密钥，请重新输入。")?;
+        verify_model_connection(&self.base_url, &key, &self.model).await
     }
 
     pub fn client(&self) -> Result<ModelApi, String> {
@@ -126,6 +134,9 @@ fn validate_key(key: &str) -> Result<(), String> {
 
 fn normalize_base_url(raw: &str) -> Result<String, String> {
     let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("请填写 API 基础地址。".into());
+    }
     if raw.len() > 2048 || raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("API 地址格式有误。".into());
     }

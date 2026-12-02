@@ -182,6 +182,8 @@ dialog::backdrop { background: rgb(0 0 0 / 62%); }
 }
 .model-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .model-settings-actions button { font-size: 12px; }
+#model-save-error { margin: 0; overflow-wrap: anywhere; }
+.build-version { margin: 12px 0; font-size: 12px; overflow-wrap: anywhere; }
 .setting-row { display: flex; justify-content: space-between; align-items: center; gap: 18px; padding: 15px 0; border-bottom: 1px solid var(--line); }
 .setting-row small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .setting-row input { width: 19px; height: 19px; accent-color: var(--accent); }

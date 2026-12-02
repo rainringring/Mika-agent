@@ -2703,7 +2703,7 @@ dependencies = [
 
 [[package]]
 name = "mika"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "async-openai",
@@ -2739,7 +2739,7 @@ dependencies = [
 
 [[package]]
 name = "mika-desktop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "async-trait",

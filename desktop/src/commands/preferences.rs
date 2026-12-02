@@ -30,6 +30,9 @@ pub async fn save_model_connection(
     let mut state = desktop.lock()?;
     let mut settings = editable_settings(&state)?;
     settings.model_connection = connection.apply(settings.model_connection.as_ref())?;
+    if let Some(candidate) = &settings.model_connection {
+        candidate.verify().await?;
+    }
     apply_settings(&desktop, &mut state, settings).await?;
     desktop.view(&state)
 }
